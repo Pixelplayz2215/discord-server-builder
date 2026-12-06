@@ -211,6 +211,16 @@ const store = {
       return { botId, guildId, config };
     });
   },
+
+  // Level up XP, by `${botId}:${guildId}`: { members: { userId: { xp, at, name } }, updatedAt,
+  // uploadedAt }. Kept apart from servers.json because it changes with every counted message.
+  readLevels() {
+    return readJson('levels.json', {});
+  },
+
+  writeLevels(all) {
+    writeJson('levels.json', all);
+  },
 };
 
 module.exports = store;

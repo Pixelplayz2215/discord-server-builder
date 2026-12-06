@@ -1,4 +1,6 @@
-// Per-bot page: sidebar with the bot's servers, and the bot dashboard.
+// A bot's own page (no server picked): who it is, its servers, presence, privileged intents, the
+// invite link and removing it; for a moderator, their portal sign-in. Servers are in the sidebar's
+// switcher; a server's pages are drawn by ServerPage inside #bot-main.
 
 const INVITE_PRESETS = [
   ['8', 'Administrator (recommended)'],
@@ -13,7 +15,8 @@ const BotPage = {
   render(bot) {
     const view = App.view(bot.id);
     if (!view.guilds && !view.loadingGuilds) BotPage.loadGuilds(bot.id);
-    return h('div', { class: 'bot-layout' }, BotPage.sidebar(bot, view), h('div', { class: 'bot-main', id: 'bot-main' }, BotPage.mainContent(bot, view)));
+    // v2: the app's sidebar lists the servers (and the switcher), so this is only the page itself.
+    return h('div', { class: 'bot-main', id: 'bot-main' }, BotPage.mainContent(bot, view));
   },
 
   mainContent(bot, view) {
@@ -33,96 +36,82 @@ const BotPage = {
     } finally {
       view.loadingGuilds = false;
     }
-    if (App.isShowing(botId)) {
-      BotPage.renderSidebar(botId);
-      if (!view.guildId) App.renderMain();
-    }
+    Switcher.refresh();
+    App.renderSidebar();
+    if (App.isShowing(botId) && !view.guildId) App.renderMain();
+    HomePage.refreshBots(); // the bot cards on Bots & setup show each bot's servers
   },
 
-  renderSidebar(botId) {
-    const side = document.getElementById('bot-side');
-    if (side) side.replaceWith(BotPage.sidebar(App.bot(botId), App.view(botId)));
+  renderSidebar() {
+    App.renderSidebar();
   },
 
+  // A server's dashboard, or (guildId null) the bot's own page.
   openGuild(botId, guildId) {
-    const view = App.view(botId);
-    view.guildId = guildId;
-    BotPage.renderSidebar(botId);
-    App.renderMain();
-    document.getElementById('bot-main')?.scrollTo(0, 0);
+    if (guildId) App.openServer(botId, guildId);
+    else App.openBot(botId);
   },
 
-  sidebar(bot, view) {
-    const refreshBtn = h('button', { class: 'icon-btn', title: 'Refresh servers' }, icon('refresh'));
-    refreshBtn.addEventListener('click', () => BotPage.loadGuilds(bot.id));
+  /* ---------- Page pieces ---------- */
 
+  // The header: avatar and status, name, tags, the main actions and the bot's numbers.
+  hero(bot, view, actions) {
     const mod = bot.type === 'mod';
-    let servers;
-    if (!view.guilds) servers = [1, 2, 3].map(() => h('div', { class: 'skeleton', style: { height: '44px', margin: '2px 0' } }));
-    else if (!view.guilds.length) {
-      const empty = mod ? 'You aren\'t a moderator in any server this bot is in.' : 'Not in any servers yet — invite it below.';
-      servers = h('div', { class: 'subtle', style: { padding: '8px 10px', fontSize: 'calc(12rem / 14)' } }, view.guildsError || empty);
-    }
-    else {
-      servers = view.guilds.map((g) =>
-        h(
-          'button',
-          { class: `side-item ${view.guildId === g.id ? 'active' : ''}`, onclick: () => BotPage.openGuild(bot.id, g.id) },
-          guildIcon(g, 32),
-          h('span', { class: 'ellipsis' }, g.name),
-          h('span', { class: 'count' }, fmtNum(g.approximate_member_count)),
-        ),
-      );
-    }
-
+    const guilds = view.guilds;
+    const members = guilds ? guilds.reduce((sum, g) => sum + (g.approximate_member_count || 0), 0) : null;
+    const intents = bot.intents || {};
+    const num = (value, label) => h('div', { class: 'botp-num' }, h('span', { class: 'num' }, value), h('small', null, label));
     return h(
-      'aside',
-      { class: 'bot-side', id: 'bot-side' },
+      'header',
+      { class: 'botp-hero' },
       h(
         'div',
-        { class: 'bot-id-card' },
+        { class: 'botp-avatar' },
+        h('img', { class: 'avatar', src: userAvatar(bot, 256), width: 76, height: 76, alt: '' }),
+        h('span', { class: `status-dot ${App.presenceClass(bot.id)}`, 'data-presence': bot.id }),
+      ),
+      h(
+        'div',
+        { class: 'botp-who' },
         h(
           'div',
-          { class: 'who' },
-          h(
-            'div',
-            { class: 'avatar-wrap' },
-            h('img', { class: 'avatar', src: userAvatar(bot), width: 44, height: 44, alt: '' }),
-            h('span', { class: `status-dot ${App.presenceClass(bot.id)}`, 'data-presence': bot.id }),
-          ),
-          h(
-            'div',
-            { class: 'grow' },
-            h('div', { class: 'name ellipsis' }, displayName(bot)),
-            h('div', { class: 'tag ellipsis', 'data-presence-text': bot.id }, App.presenceLabel(bot.id)),
-          ),
+          { class: 'botp-tags' },
+          h('span', { class: `badge ${mod ? 'peri' : 'blue'}` }, icon(mod ? 'shield' : 'bot'), mod ? 'Moderator' : 'Bot'),
+          bot.publicBot === true ? h('span', { class: 'badge gold', title: 'Anyone with its invite link can add it to their server' }, 'Public bot') : null,
+          mod ? h('span', { class: 'badge' }, 'Signed in with Discord') : null,
         ),
-      ),
-      h(
-        'nav',
-        { class: 'side-nav' },
+        h('h1', { class: 'ellipsis', title: displayName(bot) }, displayName(bot)),
         h(
-          'button',
-          { class: `side-item ${!view.guildId ? 'active' : ''}`, onclick: () => BotPage.openGuild(bot.id, null) },
-          icon(mod ? 'shield' : 'bot'),
-          h('span', null, mod ? 'My mod account' : 'Bot dashboard'),
+          'div',
+          { class: 'botp-meta' },
+          h('span', { class: 'botp-state' }, h('span', { class: `status-dot ${App.presenceClass(bot.id)}`, 'data-presence': bot.id }), h('span', { class: 'ellipsis', 'data-presence-text': bot.id }, App.presenceLabel(bot.id))),
+          h('span', { class: 'ellipsis' }, `@${bot.username}`),
+          mod ? null : h('button', { class: 'botp-id', title: 'Copy ID', onclick: () => copyText(bot.id, 'Bot ID copied') }, h('span', { class: 'mono' }, bot.id), icon('copy')),
         ),
-        h('div', { class: 'side-label' }, `Servers — ${view.guilds ? view.guilds.length : '…'}`, refreshBtn),
-        servers,
+        actions?.length ? h('div', { class: 'row wrap botp-actions' }, actions) : null,
       ),
       h(
         'div',
-        { class: 'side-foot' },
-        mod
-          ? h('button', { class: 'btn', onclick: () => BotPage.removeBot(bot) }, icon('logOut'), 'Sign out')
-          : h('button', { class: 'btn teal', onclick: () => openExternal(inviteUrl(bot, '8')) }, icon('userPlus'), 'Invite to a server'),
+        { class: 'botp-nums' },
+        num(guilds ? fmtNum(guilds.length) : '…', guilds?.length === 1 ? 'server' : 'servers'),
+        num(members != null ? fmtNum(members) : '…', 'members reached'),
+        mod ? null : num(`${[intents.members, intents.content, intents.presence].filter(Boolean).length}/3`, 'intents on'),
       ),
+    );
+  },
+
+  // A settings section: what it is on the left, its controls on the right.
+  section(title, description, body, { action = null, danger = false } = {}) {
+    return h(
+      'section',
+      { class: `botp-section ${danger ? 'danger' : ''}` },
+      h('div', { class: 'botp-section-info' }, h('div', { class: 'botp-section-title' }, h('h3', null, title), action), description ? h('p', null, description) : null),
+      h('div', { class: 'botp-section-body' }, body),
     );
   },
 
   // Dashboard for a moderator who signed in through a mod portal (no bot token on this PC).
   modDashboard(bot, view) {
-    const guilds = view.guilds || [];
     const portalBot = bot.portalBot;
     const recheck = h('button', { class: 'btn sm' }, icon('refresh'), 'Check sign-in');
     recheck.addEventListener(
@@ -133,197 +122,211 @@ const BotPage = {
         toast('Still signed in');
       }),
     );
-    const rule = (ic, text) => h('div', { class: 'row', style: { alignItems: 'flex-start', padding: '4px 0' } }, h('span', { class: 'badge teal' }, icon(ic)), h('span', { class: 'muted' }, text));
+    const rule = (ic, text) => h('li', { class: 'botp-rule' }, h('span', { class: 'botp-rule-icon' }, icon(ic)), h('span', null, text));
 
     return h(
       'div',
-      { class: 'content stack', style: { gap: '18px' } },
+      { class: 'botp' },
       h(
         'div',
-        { class: 'row' },
-        h('img', { class: 'avatar', src: userAvatar(bot, 256), width: 72, height: 72, alt: '' }),
-        h(
-          'div',
-          { class: 'grow' },
-          h('span', { class: 'eyebrow' }, 'Moderator'),
-          h('h2', { style: { fontSize: 'calc(28rem / 14)', marginTop: '6px' } }, displayName(bot)),
+        { class: 'botp-inner' },
+        BotPage.hero(bot, view, [recheck]),
+        BotPage.section('Servers', 'Servers where you have Kick, Ban or Timeout permission. Click one to moderate it.', BotPage.serversList(bot, view), { action: BotPage.refreshBtn(bot) }),
+        BotPage.section(
+          'Mod portal',
+          'You signed in through your server owner’s portal. It keeps the bot token; this PC never sees it.',
           h(
             'div',
-            { class: 'row wrap', style: { marginTop: '6px', gap: '6px' } },
-            h('span', { class: 'badge' }, `@${bot.username}`),
-            h('span', { class: 'badge peri' }, icon('shield'), 'Signed in with Discord'),
+            { class: 'card' },
+            h(
+              'dl',
+              { class: 'kv botp-kv' },
+              h('dt', null, 'Portal'),
+              h('dd', { class: 'mono', title: bot.portalUrl }, bot.portalUrl),
+              h('dt', null, 'Bot'),
+              h('dd', null, portalBot ? h('span', { class: 'row', style: { gap: '8px' } }, h('img', { class: 'avatar', src: userAvatar(portalBot, 64), width: 22, height: 22, alt: '' }), h('span', { class: 'ellipsis' }, displayName(portalBot))) : '—'),
+              h('dt', null, 'Signed in as'),
+              h('dd', null, `${displayName(bot)} (@${bot.username})`),
+            ),
           ),
         ),
-      ),
-      h(
-        'div',
-        { class: 'grid cols-2' },
-        h(
-          'div',
-          { class: 'card' },
-          h('div', { class: 'card-head' }, icon('link'), h('h3', null, 'Mod portal'), recheck),
+        BotPage.section(
+          'What you can do',
+          'The same rules Discord itself uses.',
           h(
-            'dl',
-            { class: 'kv' },
-            h('dt', null, 'Portal'),
-            h('dd', { class: 'mono' }, bot.portalUrl),
-            h('dt', null, 'Bot'),
-            h('dd', null, portalBot ? h('span', { class: 'row', style: { gap: '8px' } }, h('img', { class: 'avatar', src: userAvatar(portalBot, 64), width: 22, height: 22, alt: '' }), displayName(portalBot)) : '—'),
-            h('dt', null, 'Signed in as'),
-            h('dd', null, `${displayName(bot)} (@${bot.username})`),
+            'ul',
+            { class: 'card botp-rules' },
+            rule('users', 'Servers where you have Kick, Ban or Timeout permission show up here and in the server switcher.'),
+            rule('check', 'Each action needs the same Discord permission it would need in Discord itself.'),
+            rule('crown', 'You can only act on members ranked below you, never on the owner.'),
+            rule('list', 'Your actions are signed with your name in the server\'s audit log.'),
+            rule('lock', 'The Builder and server settings stay with the server owner.'),
           ),
-          h('div', { style: { marginTop: '14px' } }, h('button', { class: 'btn', onclick: () => BotPage.removeBot(bot) }, icon('logOut'), 'Sign out')),
         ),
-        h(
-          'div',
-          { class: 'card' },
-          h('div', { class: 'card-head' }, icon('shield'), h('h3', null, 'What you can do')),
-          rule('users', 'Servers where you have Kick, Ban or Timeout permission show up on the left.'),
-          rule('check', 'Each action needs the same Discord permission it would need in Discord itself.'),
-          rule('crown', 'You can only act on members ranked below you, never on the owner.'),
-          rule('list', 'Your actions are signed with your name in the server\'s audit log.'),
-          rule('lock', 'The Builder and server settings stay with the server owner.'),
+        BotPage.section(
+          'Sign out',
+          'Remove your mod sign-in from this PC.',
+          h('div', { class: 'card botp-danger' }, h('p', { class: 'muted grow' }, 'You can sign in with Discord again any time from Bots & setup.'), h('button', { class: 'btn', onclick: () => BotPage.removeBot(bot) }, icon('logOut'), 'Sign out')),
         ),
       ),
-      BotPage.serversCard(bot, view, guilds),
     );
   },
 
-  serversCard(bot, view, guilds) {
+  refreshBtn(bot) {
+    const btn = h('button', { class: 'icon-btn', title: 'Refresh servers' }, icon('refresh'));
+    btn.addEventListener('click', () => {
+      btn.disabled = true;
+      BotPage.loadGuilds(bot.id);
+    });
+    return btn;
+  },
+
+  // The bot's servers as rows; clicking one opens its dashboard.
+  serversList(bot, view) {
     const mod = bot.type === 'mod';
+    const guilds = view.guilds;
+    if (!guilds) return h('div', { class: 'card flush botp-servers' }, [1, 2, 3].map(() => h('div', { class: 'botp-server' }, h('div', { class: 'skeleton', style: { width: '36px', height: '36px' } }), h('div', { class: 'skeleton', style: { height: '14px', width: '40%' } }))));
+    if (!guilds.length) {
+      return h(
+        'div',
+        { class: 'card' },
+        h(
+          'div',
+          { class: 'empty' },
+          icon('server'),
+          h('h3', null, mod ? 'No servers to moderate' : 'No servers yet'),
+          h('p', null, view.guildsError || (mod ? 'Ask the server owner to give you Kick, Ban or Timeout permission.' : 'Invite the bot to a server you manage. It will appear here.')),
+          mod ? null : h('button', { class: 'btn primary', onclick: () => openExternal(inviteUrl(bot, '8')) }, icon('userPlus'), 'Invite to a server'),
+        ),
+      );
+    }
+    const cur = App.current;
     return h(
       'div',
-      { class: 'card' },
-      h('div', { class: 'card-head' }, icon('server'), h('h3', null, 'Servers')),
-      !view.guilds
-        ? h('div', { class: 'loading-block' }, h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' }))
-        : guilds.length
-          ? h(
-              'div',
-              { class: 'grid cols-3' },
-              guilds.map((g) =>
-                h(
-                  'div',
-                  { class: 'card bot-card', style: { padding: '14px' }, onclick: () => BotPage.openGuild(bot.id, g.id) },
-                  guildIcon(g, 48),
-                  h(
-                    'div',
-                    { class: 'grow' },
-                    h('div', { class: 'ellipsis', style: { fontWeight: 600 } }, g.name),
-                    h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, `${fmtNum(g.approximate_member_count)} members${g.owner ? ' · bot owns it' : ''}`),
-                  ),
-                ),
-              ),
-            )
-          : h(
-              'div',
-              { class: 'empty' },
-              icon('server'),
-              h('h3', null, mod ? 'No servers to moderate' : 'No servers yet'),
-              h('p', null, view.guildsError || (mod ? 'Ask the server owner to give you Kick, Ban or Timeout permission.' : 'Invite the bot to a server you manage. It will appear here.')),
-              mod ? null : h('button', { class: 'btn teal', onclick: () => openExternal(inviteUrl(bot, '8')) }, icon('userPlus'), 'Invite to a server'),
-            ),
+      { class: 'card flush botp-servers' },
+      guilds.map((g) =>
+        h(
+          'button',
+          { class: 'botp-server', onclick: () => App.openServer(bot.id, g.id) },
+          guildIcon(g, 36),
+          h('span', { class: 'botp-server-name' }, h('b', { class: 'ellipsis' }, g.name), h('small', { class: 'subtle ellipsis' }, `${fmtNum(g.approximate_member_count)} members${g.owner ? ' · bot owns it' : ''}`)),
+          cur?.botId === bot.id && cur.guildId === g.id ? h('span', { class: 'badge blue' }, 'Current') : null,
+          icon('chevronRight'),
+        ),
+      ),
     );
   },
 
   dashboard(bot, view) {
-    const guilds = view.guilds || [];
-    const totalMembers = guilds.reduce((sum, g) => sum + (g.approximate_member_count || 0), 0);
     const intents = bot.intents || {};
-
+    const intentsOn = [intents.members, intents.content, intents.presence].filter(Boolean).length;
     return h(
       'div',
-      { class: 'content stack', style: { gap: '18px' } },
+      { class: 'botp' },
       h(
         'div',
-        { class: 'row' },
-        h('img', { class: 'avatar', src: userAvatar(bot, 256), width: 72, height: 72, alt: '' }),
-        h(
-          'div',
-          { class: 'grow' },
-          h('span', { class: 'eyebrow' }, 'Bot dashboard'),
-          h('h2', { style: { fontSize: 'calc(28rem / 14)', marginTop: '6px' } }, displayName(bot)),
-          h(
-            'div',
-            { class: 'row wrap', style: { marginTop: '6px', gap: '6px' } },
-            h('span', { class: 'badge' }, `@${bot.username}`),
-            h('span', { class: 'badge peri mono', style: { cursor: 'pointer' }, title: 'Copy ID', onclick: () => copyText(bot.id, 'Bot ID copied') }, bot.id),
-            bot.publicBot === true ? h('span', { class: 'badge gold' }, 'Public bot') : null,
-          ),
-        ),
-      ),
-
-      h(
-        'div',
-        { class: 'grid cols-4' },
-        BotPage.stat(view.guilds ? guilds.length : '…', 'Servers'),
-        BotPage.stat(view.guilds ? fmtNum(totalMembers) : '…', 'Members reached'),
-        BotPage.stat([intents.members, intents.content, intents.presence].filter(Boolean).length + '/3', 'Intents enabled'),
-        h('div', { class: 'stat' }, h('div', { class: 'stat-value', style: { fontSize: 'calc(18rem / 14)', paddingTop: '6px' }, 'data-presence-text': bot.id }, App.presenceLabel(bot.id)), h('div', { class: 'stat-label' }, 'Status')),
-      ),
-
-      h('div', { class: 'grid cols-2' }, BotPage.presenceCard(bot), BotPage.intentsCard(bot)),
-
-      BotPage.inviteCard(bot),
-
-      BotPage.serversCard(bot, view, guilds),
-
-      h(
-        'div',
-        { class: 'card' },
-        h('div', { class: 'card-head' }, icon('alert'), h('h3', null, 'Remove this bot')),
-        h(
-          'div',
-          { class: 'row' },
-          h('p', { class: 'muted grow' }, 'Forget the token and remove this bot from the app. The bot stays in its servers.'),
-          h('button', { class: 'btn danger', onclick: () => BotPage.removeBot(bot) }, icon('trash'), 'Remove bot'),
+        { class: 'botp-inner' },
+        BotPage.hero(bot, view, [
+          h('button', { class: 'btn primary', onclick: () => openExternal(inviteUrl(bot, '8')) }, icon('userPlus'), 'Invite to a server'),
+          h('button', { class: 'btn ghost', onclick: () => openExternal(`https://discord.com/developers/applications/${bot.appId || bot.id}/bot`) }, icon('external'), 'Developer Portal'),
+        ]),
+        BotPage.section('Servers', `Where ${displayName(bot)} is. Click one to open its dashboard.`, BotPage.serversList(bot, view), { action: BotPage.refreshBtn(bot) }),
+        BotPage.section('Online presence', 'How the bot shows up in Discord while this app is open.', BotPage.presencePanel(bot)),
+        BotPage.section('Privileged intents', 'Switches on the Developer Portal that let the bot see more.', BotPage.intentsPanel(bot), {
+          action: h('span', { class: `badge ${intents.members ? 'ok' : 'coral'}` }, `${intentsOn} of 3 on`),
+        }),
+        BotPage.section('Invite link', 'Add the bot to another server you manage. Pick how much it may do.', BotPage.invitePanel(bot)),
+        BotPage.section(
+          'Remove this bot',
+          'Forget its token on this PC.',
+          h('div', { class: 'card botp-danger' }, h('p', { class: 'muted grow' }, 'Forget the token and remove this bot from the app. The bot stays in its servers.'), h('button', { class: 'btn danger', onclick: () => BotPage.removeBot(bot) }, icon('trash'), 'Remove bot')),
+          { danger: true },
         ),
       ),
     );
   },
 
+  // Used by the server pages' stat rows too.
   stat(value, label) {
     return h('div', { class: 'stat' }, h('div', { class: 'stat-value' }, value), h('div', { class: 'stat-label' }, label));
   },
 
-  presenceCard(bot) {
+  presencePanel(bot) {
     const presence = { enabled: true, status: 'online', text: '', ...bot.presence };
+    let enabled = presence.enabled;
+    let status = ['online', 'idle', 'dnd'].includes(presence.status) ? presence.status : 'online';
     const textInput = h('input', { class: 'input', placeholder: 'e.g. Building servers ✨', maxlength: 128, value: presence.text || '' });
-    const statusSelect = selectEl([['online', '🟢 Online'], ['idle', '🌙 Idle'], ['dnd', '⛔ Do Not Disturb']], presence.status, null);
-    const save = async (enabled) => {
-      const next = { enabled, status: statusSelect.value, text: textInput.value.trim() };
+    const statuses = [['online', 'Online'], ['idle', 'Idle'], ['dnd', 'Do Not Disturb']];
+    const segBtns = statuses.map(([id, label]) =>
+      h('button', { type: 'button', class: 'seg-btn', 'data-status': id, onclick: () => { status = id; sync(); } }, h('span', { class: `botp-dot ${id}` }), label),
+    );
+
+    // A live look at the bot in Discord's member list (Discord's colours, whatever the app theme).
+    const pvDot = h('span', { class: 'botp-pv-dot' });
+    const pvText = h('div', { class: 'botp-pv-text ellipsis' });
+    const preview = h(
+      'div',
+      { class: 'rr-preview botp-pv' },
+      h('div', { class: 'botp-pv-label' }, 'In the member list'),
+      h(
+        'div',
+        { class: 'botp-pv-row' },
+        h('div', { class: 'botp-pv-av' }, h('img', { src: userAvatar(bot, 64), width: 32, height: 32, alt: '' }), pvDot),
+        h('div', { class: 'botp-pv-who' }, h('div', { class: 'botp-pv-name' }, h('span', { class: 'ellipsis' }, displayName(bot)), h('span', { class: 'botp-pv-tag' }, 'APP')), pvText),
+      ),
+    );
+    const sync = () => {
+      for (const b of segBtns) b.classList.toggle('active', b.dataset.status === status);
+      pvDot.dataset.status = enabled ? status : 'offline';
+      preview.classList.toggle('off', !enabled);
+      const text = textInput.value.trim();
+      pvText.textContent = enabled ? text : 'Offline';
+      pvText.hidden = enabled && !text;
+    };
+    textInput.addEventListener('input', sync);
+
+    const save = async (on) => {
+      const next = { enabled: on, status, text: textInput.value.trim() };
       try {
         const updated = await api('presence:set', bot.id, next);
         App.upsertBot(updated);
-        App.presence[bot.id] = { state: enabled ? (App.presence[bot.id]?.state === 'online' ? 'online' : 'connecting') : 'offline' };
+        App.presence[bot.id] = { state: on ? (App.presence[bot.id]?.state === 'online' ? 'online' : 'connecting') : 'offline' };
         App.updatePresence(bot.id);
-        toast(enabled ? 'Presence updated' : 'Bot set offline');
+        toast(on ? 'Presence updated' : 'Bot set offline');
       } catch (err) {
         toastError(err);
       }
     };
+    const apply = h('button', { class: 'btn', onclick: () => { enabled = true; sw.querySelector('input').checked = true; sync(); save(true); } }, icon('check'), 'Apply');
+    const sw = switchEl(enabled, (on) => {
+      enabled = on;
+      sync();
+      save(on);
+    });
+    sync();
+
     return h(
       'div',
-      { class: 'card' },
-      h('div', { class: 'card-head' }, icon('power'), h('h3', null, 'Online presence'), switchEl(presence.enabled, (on) => save(on))),
+      { class: 'card botp-presence' },
+      h('div', { class: 'botp-toggle' }, h('div', { class: 'grow' }, h('b', null, 'Show the bot as online'), h('small', { class: 'subtle' }, 'Keeps the bot showing as online in Discord while this app is open.')), sw),
       h(
         'div',
-        { class: 'stack' },
-        h('p', { class: 'muted', style: { fontSize: 'calc(13rem / 14)' } }, 'Keeps the bot showing as online in Discord while this app is open.'),
-        h('div', { class: 'grid cols-2', style: { gap: '10px' } }, field('Status', statusSelect), field('Custom status', textInput)),
-        h('div', null, h('button', { class: 'btn', onclick: () => save(true) }, icon('check'), 'Apply')),
+        { class: 'botp-presence-grid' },
+        h('div', { class: 'stack' }, field('Status', h('div', { class: 'seg botp-seg' }, segBtns)), field('Custom status', textInput), h('div', null, apply)),
+        preview,
       ),
     );
   },
 
-  intentsCard(bot) {
+  intentsPanel(bot) {
     const intents = bot.intents || {};
     const row = (on, name, why) =>
       h(
         'div',
-        { class: 'row', style: { padding: '6px 0' } },
-        h('span', { class: `badge ${on ? 'teal' : 'coral'}` }, icon(on ? 'check' : 'x'), on ? 'On' : 'Off'),
-        h('div', { class: 'grow' }, h('div', { style: { fontWeight: 600 } }, name), h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, why)),
+        { class: `botp-intent ${on ? 'on' : ''}` },
+        h('span', { class: 'botp-intent-icon' }, icon(on ? 'check' : 'x')),
+        h('div', { class: 'grow' }, h('b', null, name), h('small', { class: 'subtle' }, why)),
+        h('span', { class: `badge ${on ? 'ok' : ''}` }, on ? 'On' : 'Off'),
       );
     const recheck = h('button', { class: 'btn sm' }, icon('refresh'), 'Re-check');
     recheck.addEventListener(
@@ -337,37 +340,56 @@ const BotPage = {
     );
     return h(
       'div',
-      { class: 'card' },
-      h('div', { class: 'card-head' }, icon('shield'), h('h3', null, 'Privileged intents'), recheck),
+      { class: 'card flush' },
       row(intents.members, 'Server Members Intent', 'Required for the Members list.'),
       row(intents.content, 'Message Content Intent', 'Optional — only for reading message text.'),
       row(intents.presence, 'Presence Intent', 'Optional — online status of members.'),
       h(
         'div',
-        { style: { marginTop: '10px' } },
-        h('button', { class: 'btn sm', onclick: () => openExternal(`https://discord.com/developers/applications/${bot.appId || bot.id}/bot`) }, icon('external'), 'Open bot settings'),
+        { class: 'botp-foot' },
+        h('span', { class: 'subtle grow' }, 'Changed them on the Developer Portal? Re-check.'),
+        recheck,
+        h('button', { class: 'btn sm ghost', onclick: () => openExternal(`https://discord.com/developers/applications/${bot.appId || bot.id}/bot`) }, icon('external'), 'Open bot settings'),
       ),
     );
   },
 
-  inviteCard(bot) {
-    const urlInput = h('input', { class: 'input mono', readonly: true, value: inviteUrl(bot, '8') });
-    const perms = selectEl(INVITE_PRESETS, '8', (value) => (urlInput.value = inviteUrl(bot, value)));
+  invitePanel(bot) {
+    const about = {
+      0: 'Everything works: the Builder, moderation and every Community feature.',
+      1: 'Roles, channels and moderation, without full admin rights.',
+      2: 'Kick, ban, time out and manage messages only.',
+    };
+    const urlInput = h('input', { class: 'input mono', readonly: true, value: inviteUrl(bot, '8'), 'aria-label': 'Invite link' });
+    const choices = INVITE_PRESETS.map(([value, label], i) => {
+      const [name, note] = label.split(/ \((.+)\)$/);
+      const el = h(
+        'button',
+        { type: 'button', class: 'botp-perm', role: 'radio', 'data-value': value, onclick: () => pick(value) },
+        h('span', { class: 'botp-radio' }),
+        h('span', { class: 'botp-perm-text' }, h('b', null, name, note ? h('span', { class: `badge ${i === 0 ? 'ok' : ''}` }, note) : null), h('small', { class: 'subtle' }, about[i] || '')),
+      );
+      return el;
+    });
+    const pick = (value) => {
+      urlInput.value = inviteUrl(bot, value);
+      for (const c of choices) {
+        const on = c.dataset.value === value;
+        c.classList.toggle('active', on);
+        c.setAttribute('aria-checked', String(on));
+      }
+    };
+    pick('8');
     return h(
       'div',
-      { class: 'card' },
-      h('div', { class: 'card-head' }, icon('link'), h('h3', null, 'Invite link')),
+      { class: 'card botp-invite' },
+      h('div', { class: 'botp-perms', role: 'radiogroup', 'aria-label': 'Permissions' }, choices),
       h(
         'div',
-        { class: 'row wrap invite-row' },
-        h('div', { style: { width: '280px', flexShrink: 0 } }, perms),
-        h('div', { class: 'grow' }, urlInput),
-        h(
-          'div',
-          { class: 'row' },
-          h('button', { class: 'btn', onclick: () => copyText(urlInput.value, 'Invite link copied') }, icon('copy'), 'Copy'),
-          h('button', { class: 'btn teal', onclick: () => openExternal(urlInput.value) }, icon('external'), 'Open'),
-        ),
+        { class: 'botp-url' },
+        h('div', { class: 'input-wrap' }, icon('link'), urlInput),
+        h('button', { class: 'btn', onclick: () => copyText(urlInput.value, 'Invite link copied') }, icon('copy'), 'Copy'),
+        h('button', { class: 'btn', onclick: () => openExternal(urlInput.value) }, icon('external'), 'Open'),
       ),
     );
   },

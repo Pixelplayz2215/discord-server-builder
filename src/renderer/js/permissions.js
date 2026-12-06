@@ -134,21 +134,41 @@ const ChannelPerms = {
 
     const left = h('div', { class: 'perm-targets' });
     const right = h('div', { class: 'perm-list' });
+    let permQuery = '';
+    const permSearch = h('input', { class: 'input sm', placeholder: 'Find a permission…', 'aria-label': 'Find a permission' });
+    permSearch.addEventListener('input', () => {
+      permQuery = permSearch.value.trim().toLowerCase();
+      drawRight();
+    });
+    const headInfo = h('div', { class: 'perm-head-info' });
+    const headActions = h('div', { class: 'perm-head-actions' });
+    const groupsHost = h('div', { class: 'perm-groups' });
+    right.append(h('div', { class: 'perm-head' }, headInfo, h('div', { class: 'perm-head-search' }, permSearch), headActions), groupsHost);
 
     const drawLeft = () => {
       const pending = new Set(changes().map((c) => c.id));
-      const rows = targets().map((id) => {
+      const row = (id) => {
         const l = label(id);
         const o = entry(id);
-        const count = o.allow || o.deny ? `${countBits(o.allow)} ✓ · ${countBits(o.deny)} ✗` : 'No changes';
+        const allowed = countBits(o.allow);
+        const denied = countBits(o.deny);
         return h(
           'button',
-          { class: `perm-target ${selected === id ? 'active' : ''}`, onclick: () => { selected = id; draw(); } },
-          l.avatar ? h('img', { class: 'avatar', src: l.avatar, width: 22, height: 22, alt: '' }) : h('span', { class: 'dot', style: { background: l.dot } }),
-          h('span', { class: 'grow', style: { minWidth: 0 } }, h('div', { class: 'ellipsis', style: { fontWeight: 600 } }, l.name), h('div', { class: 'subtle', style: { fontSize: 'calc(11rem / 14)' } }, count)),
+          { class: `perm-target ${selected === id ? 'active' : ''}`, 'aria-current': selected === id ? 'true' : null, onclick: () => { selected = id; draw(); } },
+          l.avatar ? h('img', { class: 'avatar', src: l.avatar, width: 24, height: 24, alt: '' }) : h('span', { class: 'dot', style: { background: l.dot } }),
+          h(
+            'span',
+            { class: 'grow', style: { minWidth: 0 } },
+            h('span', { class: 'perm-target-name ellipsis' }, l.name),
+            h('span', { class: 'perm-target-sum' }, allowed || denied ? [allowed ? h('span', { class: 'allow' }, `${allowed} allowed`) : null, denied ? h('span', { class: 'deny' }, `${denied} denied`) : null] : 'No overrides'),
+          ),
           pending.has(id) ? h('span', { class: 'changed-dot', title: 'Unsaved change' }) : null,
         );
-      });
+      };
+      const ids = targets();
+      const roleIds = ids.filter((id) => id === guildId || roleOf(id));
+      const memberIds = ids.filter((id) => id !== guildId && !roleOf(id));
+      const rows = [h('div', { class: 'perm-side-label' }, 'Roles'), ...roleIds.map(row), memberIds.length ? h('div', { class: 'perm-side-label' }, 'Members') : null, ...memberIds.map(row)];
       const adders = readOnly
         ? null
         : h(
@@ -167,7 +187,9 @@ const ChannelPerms = {
             ),
             h('button', { class: 'btn sm ghost', onclick: () => ChannelPerms.addMember(ctx, draft, names, (id) => { selected = id; draw(); }) }, icon('userPlus'), 'Add a member'),
           );
-      left.replaceChildren(h('div', { class: 'side-label', style: { padding: '0 4px 6px' } }, 'Roles and members'), ...rows, adders);
+      const scroll = left.scrollTop;
+      left.replaceChildren(...rows, adders ? h('div', { class: 'perm-adders' }, adders) : null);
+      left.scrollTop = scroll;
     };
 
     const tri = (id, b) => {
@@ -196,26 +218,31 @@ const ChannelPerms = {
 
     const drawRight = () => {
       const l = label(selected);
+      const o = entry(selected);
       const removable = !readOnly && draft.has(selected);
-      const head = h(
-        'div',
-        { class: 'perm-head' },
-        h('div', { class: 'grow' }, h('h3', { class: 'ellipsis' }, l.name), h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, `${l.kind} override · ✓ allow, / inherit, ✗ deny`)),
-        removable
-          ? h('button', { class: 'btn sm danger', onclick: () => { draft.delete(selected); selected = guildId; draw(); } }, icon('trash'), 'Remove override')
-          : null,
+      // The search box stays where it is (moving it would lose the typing focus); the rest is redrawn.
+      headInfo.replaceChildren(
+        l.avatar ? h('img', { class: 'avatar', src: l.avatar, width: 34, height: 34, alt: '' }) : h('span', { class: 'perm-head-dot', style: { background: l.dot } }),
+        h('div', { class: 'grow' }, h('h3', { class: 'ellipsis' }, l.name), h('div', { class: 'perm-legend' }, `${l.kind} override`, h('span', { class: 'deny' }, icon('x'), 'deny'), h('span', null, h('b', null, '/'), 'inherit'), h('span', { class: 'allow' }, icon('check'), 'allow'))),
       );
-      const groups = ChannelPerms.groupsFor(ch.type).map((g) =>
-        h(
-          'div',
-          { class: 'perm-group' },
-          h('div', { class: 'side-label', style: { padding: '14px 0 4px' } }, `${g.title} permissions`),
-          g.perms.map(([n, name, desc]) =>
-            h('div', { class: 'perm-row' }, h('div', { class: 'grow' }, h('div', { style: { fontWeight: 600 } }, name), h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, desc)), tri(selected, bit(n))),
+      headActions.replaceChildren(...(removable ? [h('button', { class: 'btn sm danger', onclick: () => { draft.delete(selected); selected = guildId; draw(); } }, icon('trash'), 'Remove override')] : []));
+      const q = permQuery;
+      const groups = ChannelPerms.groupsFor(ch.type)
+        .map((g) => ({ ...g, perms: g.perms.filter(([, name, desc]) => !q || name.toLowerCase().includes(q) || desc.toLowerCase().includes(q)) }))
+        .filter((g) => g.perms.length)
+        .map((g) =>
+          h(
+            'div',
+            { class: 'perm-group' },
+            h('div', { class: 'perm-group-title' }, `${g.title} permissions`),
+            g.perms.map(([n, name, desc]) => {
+              const b = bit(n);
+              const state = o.allow & b ? 'allow' : o.deny & b ? 'deny' : '';
+              return h('div', { class: `perm-row ${state}` }, h('div', { class: 'grow' }, h('div', { class: 'perm-name' }, name), h('div', { class: 'perm-desc' }, desc)), tri(selected, b));
+            }),
           ),
-        ),
-      );
-      right.replaceChildren(head, ...groups);
+        );
+      groupsHost.replaceChildren(...(groups.length ? groups : [h('div', { class: 'empty' }, icon('search'), h('h3', null, 'No permission matches'))]));
     };
 
     const draw = () => {
@@ -243,7 +270,7 @@ const ChannelPerms = {
       notes.push(
         h(
           'div',
-          { class: 'row subtle perm-sync' },
+          { class: `perm-sync ${synced ? 'synced' : ''}` },
           icon('folder'),
           h('span', { class: 'grow' }, synced ? `Synced with the ${parent.name} category.` : `Not synced with the ${parent.name} category.`),
           readOnly || synced

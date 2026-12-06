@@ -20,6 +20,7 @@ const welcome = require('./welcome');
 const tickets = require('./tickets');
 const stats = require('./stats');
 const autoRoles = require('./autoroles');
+const levels = require('./levels');
 const verifyLock = require('./verifylock');
 const announce = require('./announce');
 const giveaways = require('./giveaways');
@@ -52,7 +53,8 @@ function windowIcon() {
 
 function titleBarOverlay() {
   const pal = Appearance.palette(settings);
-  return { color: pal.bg, symbolColor: pal.text, height: Math.round(TITLEBAR_HEIGHT * settings.scale) };
+  // v2's title bar is drawn in the panel colour (css/shell.css), so the window buttons match it.
+  return { color: pal.surface, symbolColor: pal.text, height: Math.round(TITLEBAR_HEIGHT * settings.scale) };
 }
 
 function applyWindowAppearance() {
@@ -312,6 +314,7 @@ function presenceFor(botId) {
       pollsFor(botId).handle(type, data)?.catch?.(() => {});
       welcomerFor(botId).handle(type, data);
       autoRolesFor(botId).handle(type, data)?.catch?.(() => {});
+      levelsFor(botId).handle(type, data)?.catch?.(() => {});
       statsFor(botId).handle(type, data);
       // Ticket buttons come here only when the bot has no interactions endpoint (no mod portal).
       if (type === 'INTERACTION_CREATE') answerInteraction(botId, data).catch(() => {});
@@ -714,6 +717,93 @@ function autoRolesFor(botId) {
   return autoRoleEngines.get(botId);
 }
 
+/* ---------- Level up (XP for chatting, and level roles, while the app runs) ---------- */
+// Settings are kept per server in servers.json as levels; the XP in levels.json (store.readLevels).
+// With 24/7 on, the portal counts XP instead: turning it on hands the app's XP over in the server's
+// #bot-settings channel, and turning it off reads the portal's back (pullLevels).
+const levelEngines = new Map(); // botId -> leveling engine
+const levelProblems = new Map(); // `${botId}:${guildId}` -> latest problem
+let levelTables = null; // `${botId}:${guildId}` -> XP table, loaded once
+let levelSaveTimer = null;
+
+const levelSettingsOf = (botId, guildId) => {
+  const s = store.getGuildConfig(botId, guildId).levels;
+  return s?.enabled ? s : null;
+};
+const levelsOn = (botId) => store.listGuildConfigs().some(({ botId: b, config }) => b === botId && config.levels?.enabled);
+
+function levelTable(botId, guildId, create = true) {
+  levelTables ||= store.readLevels();
+  const key = `${botId}:${guildId}`;
+  if (!levelTables[key] && create) levelTables[key] = { members: {}, updatedAt: 0, uploadedAt: 0 };
+  return levelTables[key] || null;
+}
+
+// XP is written to disk at most every 15 seconds, and when the app closes.
+function saveLevelsSoon() {
+  if (levelSaveTimer) return;
+  levelSaveTimer = setTimeout(saveLevelsNow, 15000);
+}
+function saveLevelsNow() {
+  clearTimeout(levelSaveTimer);
+  levelSaveTimer = null;
+  if (levelTables) store.writeLevels(levelTables);
+}
+
+function levelsFor(botId) {
+  if (!levelEngines.has(botId)) {
+    levelEngines.set(
+      botId,
+      levels.createLevels({
+        rest: restFor(botId),
+        settingsFor: (guildId) => levelSettingsOf(botId, guildId),
+        data: (guildId) => levelTable(botId, guildId),
+        changed: saveLevelsSoon,
+        report: (guildId, problem) => {
+          const key = `${botId}:${guildId}`;
+          if ((levelProblems.get(key) || null) === (problem || null)) return;
+          if (problem) levelProblems.set(key, problem);
+          else levelProblems.delete(key);
+          send('levels:changed', { botId, guildId });
+        },
+      }),
+    );
+  }
+  return levelEngines.get(botId);
+}
+
+// The XP table to show for a server: the app's own, or with 24/7 on the portal's, read from the
+// server's #bot-settings channel (kept for a minute).
+const portalLevels = new Map(); // key -> { at, table }
+const portalLevelCounts = new Map(); // key -> members with XP, from the portal's status
+const levelScans = new Map(); // key -> { cancelled } while past messages are counted
+async function currentLevels(botId, guildId, { fresh = false } = {}) {
+  if (!alwaysOn(botId)) return { table: levelTable(botId, guildId, false) || { members: {}, updatedAt: 0 }, source: 'app' };
+  const key = `${botId}:${guildId}`;
+  const cached = portalLevels.get(key);
+  if (!fresh && cached && Date.now() - cached.at < 60000) return { table: cached.table, source: 'portal' };
+  const loaded = await always.loadBundle({ rest: restFor(botId), token: store.getToken(botId), guildId, botUserId: botId }).catch(() => null);
+  const portal = loaded?.state?.levels;
+  const own = levelTable(botId, guildId, false);
+  // Until the portal has counted anything, the XP the app handed over is the latest.
+  const table = portal && (portal.updatedAt || 0) >= (own?.updatedAt || 0) ? portal : own || { members: {}, updatedAt: 0 };
+  portalLevels.set(key, { at: Date.now(), table });
+  return { table, source: 'portal' };
+}
+
+// 24/7 is being turned off: the portal's XP becomes the app's, where it's newer.
+async function pullLevels(botId) {
+  for (const { botId: b, guildId, config } of store.listGuildConfigs()) {
+    if (b !== botId || !config.levels) continue;
+    const { table } = await currentLevels(botId, guildId, { fresh: true }).catch(() => ({ table: null }));
+    const own = levelTable(botId, guildId);
+    if (table && (table.updatedAt || 0) > (own.updatedAt || 0)) {
+      levelTables[`${botId}:${guildId}`] = { members: table.members || {}, updatedAt: table.updatedAt, uploadedAt: table.updatedAt };
+    }
+  }
+  saveLevelsNow();
+}
+
 /* ---------- Announcements (scheduled ones are sent while the app runs, including in the tray) ---------- */
 // Kept per server in servers.json as announcements. Pictures picked from the PC are copied into the
 // app's data folder and attached when the message is sent.
@@ -929,9 +1019,19 @@ function saveAlways(botId, { on = true, force = false } = {}) {
         const bundle = alwaysBundle(botId, guildId, on);
         if (!bundle.used && !saved[guildId]) continue; // nothing to run there, and nothing saved before
         const hash = always.bundleHash(bundle);
-        if (!force && saved[guildId]?.hash === hash) continue;
+        // Level up XP the app counted that the portal hasn't been given yet.
+        const xp = on && bundle.levels?.enabled ? levelTable(botId, guildId, false) : null;
+        const handOver = !!xp && (xp.updatedAt || 0) > (xp.uploadedAt || 0);
+        const settingsSame = !force && saved[guildId]?.hash === hash;
+        if (settingsSame && !handOver) continue;
         try {
-          const { channelId } = await always.saveBundle({ rest: restFor(botId), token: store.getToken(botId), guildId, botUserId: botId, bundle, readFile: alwaysFile });
+          let channelId = saved[guildId]?.channelId;
+          if (!settingsSame) ({ channelId } = await always.saveBundle({ rest: restFor(botId), token: store.getToken(botId), guildId, botUserId: botId, bundle, readFile: alwaysFile }));
+          if (handOver) {
+            await always.saveLevels({ rest: restFor(botId), token: store.getToken(botId), guildId, botUserId: botId, levels: { members: xp.members, updatedAt: xp.updatedAt } });
+            xp.uploadedAt = xp.updatedAt;
+            saveLevelsNow();
+          }
           saved[guildId] = { hash, at: Date.now(), channelId, problem: null };
           changedIds.push(guildId);
         } catch (err) {
@@ -998,6 +1098,8 @@ function mergeAlways(botId, status) {
     const problems = s.problems || {};
     const note = (map, key, problem) => (problem ? map.set(key, problem) : map.delete(key));
     note(autoRoleProblems, `${botId}:${guildId}`, problems.autoroles);
+    note(levelProblems, `${botId}:${guildId}`, problems.levels);
+    if (s.levels) portalLevelCounts.set(`${botId}:${guildId}`, s.levels.members);
     note(greetingProblems, `${botId}:${guildId}:welcome`, problems.welcome);
     note(greetingProblems, `${botId}:${guildId}:goodbye`, problems.goodbye);
     note(logErrors, `${botId}:${guildId}`, problems.logs);
@@ -1050,6 +1152,7 @@ function noteActivity(botId, status) {
 
 // The app is closing: it saw the portal's totals until now (the start of "while the app was closed").
 function noteClosing() {
+  saveLevelsNow(); // XP counted in the last few seconds
   for (const bot of store.listBots()) {
     if (bot.always?.on && bot.always.seen) store.updateBot(bot.id, { always: { ...bot.always, seen: { ...bot.always.seen, at: Date.now() } } });
   }
@@ -1120,7 +1223,7 @@ async function alwaysReport(botId) {
 }
 
 // Whether a bot needs its gateway connection for server logs, reaction roles, polls or welcome cards.
-const needsGateway = (botId) => activeLogs(botId).length > 0 || watchesReactions(botId) || greetingsOn(botId) || autoRolesOn(botId) || countsMembers(botId) || answersTickets(botId);
+const needsGateway = (botId) => activeLogs(botId).length > 0 || watchesReactions(botId) || greetingsOn(botId) || autoRolesOn(botId) || levelsOn(botId) || countsMembers(botId) || answersTickets(botId);
 
 // One gateway connection per bot: it keeps the bot online (when presence is on) and receives the
 // events for server logs, reaction roles and polls. With those on but presence off, it connects invisibly.
@@ -1137,14 +1240,15 @@ function syncConnection(botId) {
   // Welcome cards, auto roles and the Bots and Users counters all follow members joining.
   const greetings = greetingsOn(botId) || autoRolesOn(botId) || countsMembers(botId);
   const ticketButtons = answersTickets(botId); // button presses arrive whatever the intents
+  const leveling = levelsOn(botId); // messages, for XP
   const conn = presenceFor(botId);
   loggerFor(botId);
   loggers.get(botId).content = !!bot.intents?.content;
   // Joins and leaves need the Server Members Intent, asked for only when the Developer Portal allows it.
   const greetingIntents = greetings ? welcome.WELCOME_INTENTS.GUILDS | (bot.intents?.members ? welcome.WELCOME_INTENTS.GUILD_MEMBERS : 0) : 0;
-  conn.setIntents((logs.length ? logIntents(logs, bot.intents) : 0) | (reactions ? reactionRoles.RR_INTENTS : 0) | greetingIntents | (ticketButtons ? welcome.WELCOME_INTENTS.GUILDS : 0));
+  conn.setIntents((logs.length ? logIntents(logs, bot.intents) : 0) | (reactions ? reactionRoles.RR_INTENTS : 0) | greetingIntents | (ticketButtons ? welcome.WELCOME_INTENTS.GUILDS : 0) | (leveling ? levels.LEVEL_INTENTS : 0));
   if (bot.presence?.enabled) conn.start(bot.presence);
-  else if (logs.length || reactions || greetings || ticketButtons) conn.start({ status: 'invisible', text: '' });
+  else if (logs.length || reactions || greetings || ticketButtons || leveling) conn.start({ status: 'invisible', text: '' });
   else conn.stop();
 }
 
@@ -1339,6 +1443,8 @@ const handlers = {
     if (alwaysOn(botId)) await pullAlways(botId);
     clearTimeout(alwaysTimers.get(botId));
     await saveAlways(botId, { on: false, force: true });
+    // The portal saved its XP when it read the settings above; it carries on here from that.
+    await pullLevels(botId);
     store.updateBot(botId, { always: { ...store.getBot(botId).always, on: false, since: null } });
     alwaysStatus.delete(botId);
     alwaysShown.delete(botId);
@@ -1687,6 +1793,192 @@ const handlers = {
     if (isMod(botId)) ownerOnly();
     const id = snowflake(guildId, 'server');
     return autoRolesFor(botId).giveExisting(id, (done, total) => send('autoroles:progress', { botId, guildId: id, done, total }));
+  },
+
+  /* ---------- One server at a glance (v2's sidebar and server dashboard) ---------- */
+  // What each Community feature is doing in a server: on or off, a number worth showing, and the
+  // latest problem. Read from the saved settings, so it's cheap enough to ask on every page change.
+  'community:status': (botId, guildId) => {
+    const id = snowflake(guildId, 'server');
+    const key = `${botId}:${id}`;
+    const c = store.getGuildConfig(botId, id);
+    const alerts = store.getSocial().alerts.filter((a) => a.botId === botId && a.guildId === id);
+    const panels = c.reactionRoles || [];
+    const polls = c.polls || [];
+    const levelTableNow = levelTable(botId, id, false);
+    const first = (...list) => list.find(Boolean) || null;
+    const features = {
+      welcome: { on: !!(c.greetings?.welcome?.enabled || c.greetings?.goodbye?.enabled), welcome: !!c.greetings?.welcome?.enabled, goodbye: !!c.greetings?.goodbye?.enabled, problem: first(greetingProblems.get(`${key}:welcome`), greetingProblems.get(`${key}:goodbye`)) },
+      autoroles: { on: !!(c.autoroles?.enabled || c.autoroles?.verify?.enabled), roles: c.autoroles?.roles?.length || 0, verify: !!c.autoroles?.verify?.enabled, problem: autoRoleProblems.get(key) || null },
+      levels: { on: !!c.levels?.enabled, set: !!c.levels, milestones: c.levels?.milestones?.length || 0, members: alwaysOn(botId) && portalLevelCounts.has(key) ? portalLevelCounts.get(key) : Object.keys(levelTableNow?.members || {}).length, problem: levelProblems.get(key) || null },
+      reactionroles: { on: panels.length > 0, count: panels.length, problem: first(...panels.map((p) => panelProblems.get(p.id))) },
+      tickets: { on: (c.ticketPanels || []).length > 0, count: (c.ticketPanels || []).length, problem: null },
+      announce: { on: (c.announcements || []).some((a) => a.schedule?.on), count: (c.announcements || []).length, scheduled: (c.announcements || []).filter((a) => a.schedule?.on).length, problem: first(...(c.announcements || []).map((a) => a.problem)) },
+      giveaways: { on: (c.giveaways || []).some(always.giveawayOpen), running: (c.giveaways || []).filter(always.giveawayOpen).length, count: (c.giveaways || []).length, problem: first(...(c.giveaways || []).filter(always.giveawayOpen).map((g) => g.problem)) },
+      polls: { on: polls.some((p) => !p.ended), open: polls.filter((p) => !p.ended).length, count: polls.length, problem: first(...polls.filter((p) => !p.ended).map((p) => pollProblems.get(p.id))) },
+      stats: { on: !!c.stats, problem: statsState.get(key)?.problem || null },
+      social: { on: alerts.length > 0, count: alerts.length, platforms: [...new Set(alerts.map((a) => a.platform))], problem: first(...alerts.map((a) => a.state?.problem)) },
+      logs: { on: !!c.logs?.enabled, problem: logErrors.get(key) || null },
+    };
+    return { botId, guildId: id, always: alwaysOn(botId), features };
+  },
+
+  /* ---------- Level up ---------- */
+  'levels:list': () =>
+    store
+      .listBots()
+      .filter((b) => b.type !== 'mod')
+      .flatMap((b) =>
+        store
+          .listGuildConfigs()
+          .filter(({ botId, config }) => botId === b.id && config.levels)
+          .map(({ guildId, config }) => {
+            const key = `${b.id}:${guildId}`;
+            const onPortal = alwaysOn(b.id);
+            const status = alwaysStatus.get(b.id)?.status;
+            const own = levelTable(b.id, guildId, false);
+            return {
+              ...config.levels,
+              botId: b.id,
+              guildId,
+              problem: levelProblems.get(key) || null,
+              members: onPortal && portalLevelCounts.has(key) ? portalLevelCounts.get(key) : Object.keys(own?.members || {}).length,
+              runsOn: onPortal ? 'portal' : 'app',
+              // 24/7 on with a portal from before Level up: nobody counts XP until it's updated.
+              portalOutdated: onPortal && !!status && !status.features?.includes('levels'),
+              slashCommands: !!b.slashCommands,
+              scanning: levelScans.has(key),
+            };
+          }),
+      ),
+
+  // Saves a server's Level up settings, and makes or updates its level roles in Discord.
+  'levels:save': async (botId, input) => {
+    if (!store.getBot(botId)) throw new Error('That bot is no longer in the app.');
+    if (isMod(botId)) ownerOnly();
+    const s = levels.normalizeSettings(input);
+    if (!s.guildId) throw new Error('Pick the server.');
+    if (s.enabled && s.milestones.length) s.milestones = await levels.ensureRoles(restFor(botId), s.guildId, s.milestones);
+    store.setGuildConfig(botId, s.guildId, { levels: s });
+    levelProblems.delete(`${botId}:${s.guildId}`);
+    syncConnection(botId);
+    return handlers['levels:list']();
+  },
+
+  // Turns Level up off for a server. XP is kept, so turning it on again carries on from there.
+  // deleteRoles: also delete the level roles from the server.
+  'levels:remove': async (botId, guildId, { deleteRoles = false } = {}) => {
+    if (isMod(botId)) ownerOnly();
+    const id = snowflake(guildId, 'server');
+    const s = store.getGuildConfig(botId, id).levels;
+    if (deleteRoles) {
+      for (const m of s?.milestones || []) {
+        if (!m.roleId) continue;
+        await restFor(botId)
+          .request('DELETE', `/guilds/${id}/roles/${m.roleId}`, { reason: 'Level up turned off' })
+          .catch((err) => {
+            if (err.code !== 10011) throw err;
+          });
+      }
+    }
+    store.setGuildConfig(botId, id, { levels: null });
+    levelProblems.delete(`${botId}:${id}`);
+    syncConnection(botId);
+    return handlers['levels:list']();
+  },
+
+  // The server's top members (up to 100), with where XP is counted now.
+  'levels:board': async (botId, guildId, { fresh = false } = {}) => {
+    const id = snowflake(guildId, 'server');
+    const { table, source } = await currentLevels(botId, id, { fresh });
+    const list = levels.leaderboard(table, 100).map((m) => ({ ...m, ...levels.progressOf(m.xp) }));
+    return { list, total: Object.values(table.members || {}).filter((m) => m?.xp > 0).length, source, updatedAt: table.updatedAt || 0 };
+  },
+
+  // Gives everyone with XP the level role they should have now, with progress.
+  'levels:syncRoles': async (botId, guildId) => {
+    if (isMod(botId)) ownerOnly();
+    const id = snowflake(guildId, 'server');
+    const settings = levelSettingsOf(botId, id);
+    if (!settings) throw new Error('Turn Level up on for this server first.');
+    const { table } = await currentLevels(botId, id, { fresh: true });
+    const engine = levels.createLevels({
+      rest: restFor(botId),
+      settingsFor: () => settings,
+      data: () => table,
+      report: (g, problem) => (problem ? levelProblems.set(`${botId}:${id}`, problem) : levelProblems.delete(`${botId}:${id}`)),
+    });
+    return engine.syncAll(id, (done, total) => send('levels:progress', { botId, guildId: id, done, total }));
+  },
+
+  // Starts everyone in the server at 0 XP again (their level roles stay until they level up).
+  'levels:reset': async (botId, guildId) => {
+    if (isMod(botId)) ownerOnly();
+    const id = snowflake(guildId, 'server');
+    levelTable(botId, id);
+    levelTables[`${botId}:${id}`] = { members: {}, updatedAt: Date.now(), uploadedAt: 0 };
+    saveLevelsNow();
+    portalLevels.delete(`${botId}:${id}`);
+    // With 24/7 on, the empty table goes to the portal, which takes it because it's newer.
+    if (alwaysOn(botId)) await saveAlways(botId);
+    return handlers['levels:list']();
+  },
+
+  // Counts past messages so members who chatted before Level up was on get their level (and role)
+  // now. days: how far back (0 for all of it). Runs in the app even with 24/7 on, then hands the XP
+  // to the portal. Nobody's XP goes down, and no level-up messages are posted.
+  'levels:scan': async (botId, guildId, { days = 0 } = {}) => {
+    if (isMod(botId)) ownerOnly();
+    const id = snowflake(guildId, 'server');
+    const key = `${botId}:${id}`;
+    const settings = levelSettingsOf(botId, id);
+    if (!settings) throw new Error('Turn Level up on for this server first.');
+    if (levelScans.has(key)) throw new Error('Past messages are already being counted for this server.');
+    const job = { cancelled: false };
+    levelScans.set(key, job);
+    const progress = (p) => send('levels:scan', { botId, guildId: id, ...p });
+    try {
+      const scan = await levels.scanHistory({
+        rest: restFor(botId),
+        guildId: id,
+        settings,
+        since: days > 0 ? Date.now() - days * 86400e3 : 0,
+        isCancelled: () => job.cancelled,
+        onProgress: (p) => progress({ phase: 'reading', ...p }),
+      });
+      progress({ phase: 'saving', messages: scan.messages, members: scan.minutes.size });
+      // Merged into the XP as it is now, so anything counted during the scan is kept.
+      const { table, source } = await currentLevels(botId, id, { fresh: true });
+      const merged = { members: JSON.parse(JSON.stringify(table.members || {})), updatedAt: table.updatedAt || 0 };
+      const raised = levels.mergeScan(merged, scan, settings.speed, Date.now());
+      const live = levelTable(botId, id);
+      if (source === 'app') {
+        for (const [userId, m] of Object.entries(merged.members)) live.members[userId] = { ...live.members[userId], ...m, xp: Math.max(m.xp, live.members[userId]?.xp || 0) };
+        live.updatedAt = merged.updatedAt;
+      } else {
+        levelTables[key] = { members: merged.members, updatedAt: merged.updatedAt, uploadedAt: 0 };
+      }
+      saveLevelsNow();
+      portalLevels.delete(key);
+      if (alwaysOn(botId)) await saveAlways(botId); // the portal takes it because it's newer
+      let roles = null;
+      if (settings.milestones.length) {
+        const engine = levels.createLevels({ rest: restFor(botId), settingsFor: () => settings, data: () => (source === 'app' ? levelTable(botId, id) : merged) });
+        roles = await engine.syncAll(id, (done, total) => progress({ phase: 'roles', done, total }));
+      }
+      return { messages: scan.messages, members: scan.minutes.size, raised, channels: scan.channels, skipped: scan.skipped, roles };
+    } catch (err) {
+      if (err.stopped) return { stopped: true };
+      throw err;
+    } finally {
+      levelScans.delete(key);
+      progress({ phase: 'done' });
+    }
+  },
+
+  'levels:stopScan': (botId, guildId) => {
+    const job = levelScans.get(`${botId}:${snowflake(guildId, 'server')}`);
+    if (job) job.cancelled = true;
   },
 
   // Locking a server behind its Verify button (src/main/verifylock.js): what it would change.
@@ -2537,7 +2829,10 @@ ipcMain.on('settings:initial', (event) => {
 
 function createWindow() {
   updater.repairShortcuts();
-  settings = Appearance.normalize(store.getSettings());
+  // v1 settings are moved to v2's look once (src/shared/appearance.js), then saved.
+  const saved = store.getSettings();
+  settings = Appearance.normalize(Appearance.upgrade(saved));
+  if (saved && (Number(saved.uiVersion) || 0) < Appearance.UI_VERSION) store.saveSettings(settings);
   win = new BrowserWindow({
     width: 1360,
     height: 860,

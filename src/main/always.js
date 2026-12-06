@@ -1,5 +1,5 @@
 // 24/7: the mod portal runs a bot's community features around the clock (welcome cards, auto roles,
-// reaction roles, polls, server logs, server stats, scheduled announcements and YouTube alerts), so
+// reaction roles, polls, server logs, server stats, level up, scheduled announcements and YouTube alerts), so
 // they keep going when the PC is off. The app keeps each server's settings in a private #bot-settings
 // channel in that server, encrypted with a key made from the bot token, so only the app and the
 // portal (which both hold the token) can read them. The portal keeps what it did there too (votes,
@@ -14,6 +14,8 @@ const MARKER = '[dsb-247]';
 const TOPIC = `Discord Server Builder keeps this server's 24/7 settings here, encrypted, for your bot's mod portal. Only the bot can see this channel. Please don't delete it. ${MARKER}`;
 const SETTINGS_FILE = 'settings.dsb';
 const STATE_FILE = 'state.dsb';
+// Level up XP the app hands to the portal when 24/7 starts. The portal then keeps it in its state.
+const LEVELS_FILE = 'levels.dsb';
 const FILE_PREFIX = 'f-';
 const SILENT = 1 << 12; // posted without notifying anyone
 const MAX_SKEW_MS = 5 * 60 * 1000;
@@ -61,7 +63,7 @@ function checkSigned(token, body, headers, now = Date.now()) {
 
 /* ---------- What the portal gets for a server ---------- */
 const hasAny = (b) =>
-  !!(b.autoroles?.enabled || b.greetings?.welcome?.enabled || b.greetings?.goodbye?.enabled || b.reactionRoles?.length || b.polls?.some((p) => !p.ended) || b.stats || b.logs?.enabled || b.announcements?.some((a) => a.schedule?.on) || b.giveaways?.some(giveawayOpen) || b.alerts?.length);
+  !!(b.autoroles?.enabled || b.greetings?.welcome?.enabled || b.greetings?.goodbye?.enabled || b.reactionRoles?.length || b.polls?.some((p) => !p.ended) || b.stats || b.logs?.enabled || b.announcements?.some((a) => a.schedule?.on) || b.giveaways?.some(giveawayOpen) || b.levels?.enabled || b.alerts?.length);
 
 // A giveaway the portal still has to post or draw.
 const giveawayOpen = (g) => !g.endedAt && (g.messageId || g.start?.on);
@@ -82,6 +84,7 @@ function makeBundle({ guildId, config = {}, alerts = [], bot = {}, youtubeKey = 
     logs: config.logs || null,
     announcements: config.announcements || [],
     giveaways: config.giveaways || [],
+    levels: config.levels || null,
     alerts: alerts.filter((a) => PORTAL_ALERTS.has(a.platform) && a.guildId === String(guildId)),
     youtubeKey: '',
   };
@@ -204,7 +207,7 @@ function mergeAlerts(alerts, botId, servers = {}) {
 }
 
 // What the portal counts for each server, as running totals in its saved state (state.activity).
-const ACTIVITY = ['welcome', 'goodbye', 'autoroles', 'reactionRoles', 'votes', 'announcements', 'giveaways', 'youtube', 'logs'];
+const ACTIVITY = ['welcome', 'goodbye', 'autoroles', 'reactionRoles', 'votes', 'announcements', 'giveaways', 'youtube', 'logs', 'levels'];
 
 // What the portal did between two of its running totals. A total that went down started again
 // from 0 (its saved state was lost), so all of it is new.
@@ -251,13 +254,14 @@ async function ensureChannel(rest, guildId, botUserId) {
 // The bot's settings, state and picture messages in the channel (newest first).
 async function readChannel(rest, channelId, botUserId) {
   const messages = await rest.request('GET', `/channels/${channelId}/messages`, { query: { limit: 100 } });
-  const found = { settings: null, state: null, files: new Map() };
+  const found = { settings: null, state: null, levels: null, files: new Map() };
   for (const m of messages) {
     if (m.author?.id !== String(botUserId)) continue;
     for (const a of m.attachments || []) {
-      const entry = { messageId: m.id, url: a.url, name: a.filename, size: a.size };
+      const entry = { messageId: m.id, attachmentId: a.id, url: a.url, name: a.filename, size: a.size };
       if (a.filename === SETTINGS_FILE) found.settings ||= entry;
       else if (a.filename === STATE_FILE) found.state ||= entry;
+      else if (a.filename === LEVELS_FILE) found.levels ||= entry;
       else if (a.filename.startsWith(FILE_PREFIX) && !found.files.has(a.filename)) found.files.set(a.filename, entry);
     }
   }
@@ -321,7 +325,21 @@ async function loadBundle({ rest, token, guildId, botUserId, fetchImpl = fetch }
   // A state the portal saved before the bot's token was reset can't be opened: start a fresh one
   // rather than turning down settings the app has just saved with the new token.
   if (found.state) state = await download(found.state.url, fetchImpl).then((raw) => open(token, raw)).catch(() => null);
-  return { channelId: channel.id, bundle, state, stateMessage: found.state, files: found.files };
+  return { channelId: channel.id, bundle, state, stateMessage: found.state, files: found.files, levelsFile: found.levels };
+}
+
+// The app's Level up XP for one server, { members, updatedAt }, for the portal to take over.
+async function saveLevels({ rest, token, guildId, botUserId, levels }) {
+  const channel = await ensureChannel(rest, guildId, botUserId);
+  const found = await readChannel(rest, channel.id, botUserId);
+  await putFile(rest, channel.id, found.levels, LEVELS_FILE, seal(token, levels), '🏆 Level up XP from the app, for 24/7 (encrypted).');
+  return { channelId: channel.id };
+}
+
+// Reads a levels file found by loadBundle (levelsFile).
+async function loadLevels(entry, token, fetchImpl = fetch) {
+  const levels = open(token, await download(entry.url, fetchImpl));
+  return { members: levels?.members && typeof levels.members === 'object' ? levels.members : {}, updatedAt: Number(levels?.updatedAt) || 0 };
 }
 
 async function saveState({ rest, token, channelId, existing, state }) {
@@ -336,6 +354,7 @@ module.exports = {
   MARKER,
   SETTINGS_FILE,
   STATE_FILE,
+  LEVELS_FILE,
   FILE_TYPES,
   seal,
   open,
@@ -359,4 +378,6 @@ module.exports = {
   saveBundle,
   loadBundle,
   saveState,
+  saveLevels,
+  loadLevels,
 };

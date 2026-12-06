@@ -47,7 +47,7 @@ const Updater = {
 
     const bar = h('div', { style: { width: '0%' } });
     const progress = h('div', { class: 'progress hidden' }, bar);
-    const status = h('div', { class: 'subtle hidden', style: { fontSize: 'calc(12rem / 14)' } });
+    const status = h('div', { class: 'progress-note hidden' });
     const mb = (bytes) => `${(bytes / 1048576).toFixed(1)} MB`;
     let laterBtn;
     let installing = false;
@@ -92,21 +92,32 @@ const Updater = {
     const changes = info.changes?.length
       ? h(
           'div',
-          { class: 'release-notes changes' },
-          info.changes.map((entry) => [h('div', { class: 'label' }, `What's new in ${entry.version}`), h('ul', null, entry.changes.map((c) => h('li', null, Updater.inline(c))))]),
+          { class: 'set-upd-notes' },
+          info.changes.map((entry) =>
+            h('section', { class: 'set-upd-release' }, h('div', { class: 'set-upd-release-head' }, h('span', { class: 'badge blue' }, `v${String(entry.version).replace(/^v/, '')}`), h('span', { class: 'subtle' }, "What's new")), h('ul', null, entry.changes.map((c) => h('li', null, Updater.inline(c))))),
+          ),
         )
       : info.notes
-        ? h('div', { class: 'release-notes' }, info.notes)
+        ? h('div', { class: 'set-upd-notes plain' }, info.notes)
         : null;
 
     openModal({
       title: 'New version found',
       body: [
-        h('p', null, `Version ${info.latest} is available (you have ${info.current}). Reload to update.`),
+        h(
+          'div',
+          { class: 'set-upd-head' },
+          h('span', { class: 'set-upd-icon' }, icon('download')),
+          h(
+            'div',
+            { class: 'grow' },
+            h('div', { class: 'set-upd-versions' }, h('span', { class: 'num subtle' }, `v${info.current}`), icon('arrowRight'), h('span', { class: 'num' }, `v${info.latest}`)),
+            h('p', { class: 'muted' }, `Version ${info.latest} is available (you have ${info.current}). ${info.canInstall ? 'Reload to update; your bots and settings carry over.' : ''}`),
+          ),
+        ),
         changes,
-        info.canInstall ? null : h('p', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, cannotInstall),
-        progress,
-        status,
+        info.canInstall ? null : h('div', { class: 'callout' }, icon('info'), h('div', null, cannotInstall)),
+        h('div', { class: 'set-upd-progress' }, progress, status),
       ],
       actions: [
         { label: 'Later', kind: 'ghost', ref: (btn) => (laterBtn = btn) },

@@ -1,10 +1,12 @@
-// Community: the features that run in your servers (welcome cards, auto roles, reaction roles,
-// tickets, announcements, giveaways, polls, server stats and social alerts) under one rail button, with a menu
-// to move between them. Each keeps its own page.
+// Community: the features that run in your servers (welcome cards, auto roles, level up, reaction
+// roles, tickets, announcements, giveaways, polls, server stats and social alerts). In v2 they're
+// listed in the sidebar for the server you picked (App.current), each with its own colour
+// (--f-<id> in css/base.css), and every page shows that server's settings first.
 
 const COMMUNITY_PAGES = [
   ['welcome', 'Welcome & goodbye', 'door', 'Cards when members join or leave'],
   ['autoroles', 'Auto roles', 'userPlus', 'Roles on join, and a Verify button'],
+  ['levels', 'Level up', 'trophy', 'XP for chatting, and level roles'],
   ['reactionroles', 'Reaction roles', 'smile', 'Roles members pick by reacting'],
   ['tickets', 'Tickets', 'ticket', 'Private support channels'],
   ['announce', 'Announcements', 'post', 'Build, schedule and repeat posts'],
@@ -15,7 +17,7 @@ const COMMUNITY_PAGES = [
 ];
 
 const Community = {
-  // The page the rail button opens: the one used last.
+  // The page the sidebar opened last.
   get last() {
     try {
       const saved = localStorage.getItem('community-page');
@@ -34,11 +36,68 @@ const Community = {
     return COMMUNITY_PAGES.find(([p]) => p === page)?.[1] || '';
   },
 
-  // Where these run: in this app, or around the clock on a bot's mod portal (24/7).
+  hint(page) {
+    return COMMUNITY_PAGES.find(([p]) => p === page)?.[3] || '';
+  },
+
+  icon(page) {
+    return COMMUNITY_PAGES.find(([p]) => p === page)?.[2] || 'grid';
+  },
+
+  // The server the Community pages are about: { botId, guildId, name } (App.current), or null when
+  // no server is picked or it belongs to a moderator account (Community needs the bot's own token).
+  scope() {
+    const cur = App.current;
+    if (!cur || App.isMod(cur.botId)) return null;
+    return cur;
+  },
+
+  // Whether a page's item (a server's settings, an alert, a panel…) is in the current server.
+  inScope(item) {
+    const s = Community.scope();
+    return !!s && item?.botId === s.botId && item?.guildId === s.guildId;
+  },
+
+  // Where these run: in this app, or around the clock on the bot's mod portal (24/7).
   note() {
-    const on = App.bots.filter((b) => b.type !== 'mod' && b.always?.on);
-    if (!on.length) return h('p', { class: 'community-note subtle' }, 'These run while this app is open or in the tray. To keep them going when your PC is off, turn on ', h('b', null, 'Run 24/7'), ' on the Home page.');
-    return h('p', { class: 'community-note subtle' }, h('b', null, '24/7 is on'), ` for ${on.map(displayName).join(', ')}: your mod portal runs these around the clock. Twitch, TikTok and Instagram alerts still need this app.`);
+    const s = Community.scope();
+    if (!s) return null;
+    const bot = App.bot(s.botId);
+    if (bot?.always?.on) return h('span', { class: 'badge ok' }, icon('check'), 'Runs 24/7 on your mod portal');
+    return h('span', { class: 'badge', title: 'Turn on Run 24/7 on Bots & setup to keep these going when your PC is off' }, 'Runs while this app is open');
+  },
+
+  // A page's header: its coloured icon, title, what it does, where it runs, and its own buttons.
+  header(page, description, ...actions) {
+    return h(
+      'div',
+      { class: 'settings-head' },
+      h('div', { class: 'page-icon' }, icon(Community.icon(page))),
+      h(
+        'div',
+        { class: 'grow' },
+        h('div', { class: 'row wrap', style: { gap: '8px' } }, h('span', { class: 'eyebrow' }, Community.scope()?.name || 'Community'), Community.note()),
+        h('h1', null, Community.label(page)),
+        description ? h('p', { class: 'muted', style: { marginTop: '6px' } }, description) : null,
+      ),
+      actions.length ? h('div', { class: 'row wrap' }, ...actions) : null,
+    );
+  },
+
+  // Shown instead of a page when no server is picked.
+  pickServer(page) {
+    return h(
+      'div',
+      { class: 'card' },
+      h(
+        'div',
+        { class: 'empty' },
+        icon(Community.icon(page)),
+        h('h3', null, App.bots.some((b) => b.type !== 'mod') ? 'Pick a server first' : 'Connect a bot first'),
+        h('p', null, App.bots.some((b) => b.type !== 'mod') ? `${Community.label(page)} is set up per server. Pick one at the top of the sidebar.` : 'Community features run on your own bot. Add one with its token on Bots & setup.'),
+        App.bots.some((b) => b.type !== 'mod') ? h('button', { class: 'btn primary', onclick: () => Switcher.open() }, icon('server'), 'Pick a server') : h('button', { class: 'btn primary', onclick: () => App.go({ page: 'home' }) }, icon('plus'), 'Add a bot'),
+      ),
+    );
   },
 
   render(page) {
@@ -47,20 +106,9 @@ const Community = {
     } catch {
       // not remembered this time
     }
-    const pages = { welcome: WelcomePage, autoroles: AutoRolesPage, announce: AnnouncePage, giveaways: GiveawaysPage, reactionroles: ReactionRolesPage, tickets: TicketsPage, polls: PollsPage, stats: StatsPage, social: SocialPage };
-    return h(
-      'div',
-      { class: 'community' },
-      h(
-        'nav',
-        { class: 'community-nav' },
-        h('span', { class: 'eyebrow' }, 'Community'),
-        COMMUNITY_PAGES.map(([p, label, ic, hint]) =>
-          h('button', { class: `community-link ${p === page ? 'active' : ''}`, onclick: () => App.go({ page: p }) }, icon(ic), h('span', { class: 'grow' }, h('b', null, label), h('small', null, hint))),
-        ),
-        Community.note(),
-      ),
-      h('div', { class: 'community-page' }, pages[page].render()),
-    );
+    const pages = { welcome: WelcomePage, autoroles: AutoRolesPage, levels: LevelsPage, announce: AnnouncePage, giveaways: GiveawaysPage, reactionroles: ReactionRolesPage, tickets: TicketsPage, polls: PollsPage, stats: StatsPage, social: SocialPage };
+    const el = h('div', { class: 'community-page', 'data-page': page }, pages[page].render());
+    el.style.setProperty('--feature', `var(--f-${page})`);
+    return el;
   },
 };

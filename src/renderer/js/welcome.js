@@ -1,11 +1,14 @@
-// Welcome & goodbye page: per-server messages with a card drawn for each member who joins or leaves.
-// The card designer's preview uses the same drawing code as the bot (src/shared/welcomecard.js).
+// Welcome & goodbye page (v2): the current server's welcome and goodbye messages, each with a card
+// drawn for the member who joins or leaves. The card designer's preview uses the same drawing code
+// as the bot (src/shared/welcomecard.js). Shared page pieces (CA) are in js/reactionroles.js.
 
 const WELCOME_KIND_TEXT = {
-  welcome: { label: 'Welcome', on: 'Post a welcome when someone joins', event: 'joins' },
-  goodbye: { label: 'Goodbye', on: 'Post a goodbye when someone leaves', event: 'leaves' },
+  welcome: { label: 'Welcome', on: 'Post a welcome when someone joins', event: 'joins', when: 'When someone joins', icon: 'door' },
+  goodbye: { label: 'Goodbye', on: 'Post a goodbye when someone leaves', event: 'leaves', when: 'When someone leaves', icon: 'logOut' },
 };
 const DEV_PORTAL = 'https://discord.com/developers/applications';
+const WELCOME_VARS = ['{mention}', '{user}', '{username}', '{server}', '{count}'];
+const WELCOME_CARD_VARS = ['{user}', '{username}', '{server}', '{count}'];
 
 const WelcomePage = {
   data: null,
@@ -60,84 +63,134 @@ const WelcomePage = {
     return { user: name, username: bot?.username || name, mention: `@${name}`, server: guildName || 'your server', count: count ?? 128 };
   },
 
+  // A welcome or goodbye as it shows in Discord: the message (with {mention} as a mention) and the card.
+  messagePreview(bot, k, vars) {
+    const el = h('div', { class: 'rr-preview ca-mini wel-preview' }, CA.author(bot));
+    const mention = bot?.id ? { ...vars, mention: `<@${bot.id}>` } : vars;
+    if (k.message.trim()) el.append(h('div', { class: 'rr-text' }, discordText(WelcomeCard.fill(k.message, mention), { users: bot?.id ? [{ id: bot.id, name: displayName(bot) }] : [] })));
+    if (k.showCard) {
+      const canvas = h('canvas', { class: 'welcome-canvas', width: WelcomeCard.WIDTH, height: WelcomeCard.HEIGHT });
+      el.append(canvas);
+      WelcomePage.drawPreview(canvas, k.card, vars, bot);
+    }
+    return el;
+  },
+
   render() {
     const page = WelcomePage;
     if (!page.data && !page.loading && !page.error) page.load();
-    const owners = App.bots.filter((b) => b.type !== 'mod');
-    const list = page.data || [];
+    const desc = 'Greet new members with your own message and a card made for them, and say goodbye when someone leaves.';
+    const scope = Community.scope();
+    if (!scope) return CA.shell('welcome', 'welcome-page', desc, [], Community.pickServer('welcome'));
+    const s = (page.data || []).find((x) => Community.inScope(x));
     let content;
-    if (page.error) content = h('div', { class: 'callout warn' }, icon('alert'), h('div', null, page.error));
-    else if (!owners.length) content = h('div', { class: 'card' }, h('div', { class: 'empty' }, icon('bot'), h('h3', null, 'Connect a bot first'), h('p', null, 'Welcome and goodbye messages are posted by your bot. Add one with its token on the Home page.')));
-    else if (!page.data) content = h('div', { class: 'loading-block' }, [1, 2].map(() => h('div', { class: 'skeleton' })));
-    else if (!list.length) {
-      content = h('div', { class: 'card' }, h('div', { class: 'empty' }, icon('door'), h('h3', null, 'No welcome messages yet'), h('p', null, 'Greet new members with a card showing their avatar and name, and say goodbye when someone leaves. Pick the colours, a background image, the font and the words.'), h('button', { class: 'btn primary', onclick: () => page.edit(null) }, icon('plus'), 'Set up a server')));
-    } else content = h('div', { class: 'stack', style: { gap: '14px' } }, list.map((s) => page.serverCard(s)));
+    if (page.error) content = [CA.error(page.error)];
+    else if (!page.data) content = [CA.loading()];
+    else if (!s) content = [page.intro(scope)];
+    else content = page.overview(s, scope);
+    return CA.shell('welcome', 'welcome-page', desc, [s ? h('button', { class: 'btn primary', onclick: () => page.edit(s) }, icon('edit'), 'Edit messages') : null], ...content);
+  },
 
-    return h(
-      'div',
-      { class: 'settings', id: 'welcome-page' },
+  // Not set up in this server yet: what it does, with a card for the next member as the example.
+  intro(scope) {
+    const bot = App.bot(scope.botId);
+    const members = scope.guild?.approximate_member_count;
+    const kind = WelcomeCard.normalizeKind({ enabled: true }, 'welcome');
+    return CA.hero({
+      title: `Say hello to everyone who joins ${scope.name}`,
+      text: 'Each new member gets a message and a card with their avatar and name. You pick the words, the colours, a background and the font.',
+      points: [
+        ['image', 'A card for every member', 'Gradients, one colour, or your own picture'],
+        ['logOut', 'Goodbyes too', 'A message when someone leaves'],
+        ['send', 'Try it first', 'Send a test with your bot as the member'],
+      ],
+      actions: [h('button', { class: 'btn primary', onclick: () => WelcomePage.edit(null) }, icon('plus'), 'Set up welcome messages')],
+      art: WelcomePage.messagePreview(bot, kind, WelcomePage.sampleVars(bot, scope.name, members ? members + 1 : null)),
+    });
+  },
+
+  overview(s, scope) {
+    const bot = App.bot(s.botId);
+    const parts = [];
+    if ((s.welcome.enabled || s.goodbye.enabled) && !s.membersIntent) {
+      parts.push(
+        CA.warn(
+          'Turn on the Server Members Intent.',
+          "Without it Discord doesn't tell the bot when members join or leave. In the Developer Portal, open your bot → Bot → Privileged Gateway Intents, turn on Server Members Intent and save. Then press Refresh on the bot's page here. ",
+          h('a', { href: '#', onclick: (e) => { e.preventDefault(); openExternal(DEV_PORTAL); } }, 'Open the Developer Portal'),
+        ),
+      );
+    }
+    const members = scope.guild?.approximate_member_count;
+    const kindStat = (kind) => {
+      const k = s[kind];
+      const t = WELCOME_KIND_TEXT[kind];
+      return CA.stat({ icon: t.icon, label: t.label, value: k.enabled ? 'On' : 'Off', sub: k.enabled ? `#${k.channelName || k.channelId} · ${k.showCard ? 'with a card' : 'text only'}` : 'Not posting', tone: s.problems[kind] ? 'warn' : k.enabled ? 'on' : 'off' });
+    };
+    parts.push(
       h(
         'div',
-        { class: 'settings-inner' },
-        h(
-          'div',
-          { class: 'settings-head' },
-          h(
-            'div',
-            { class: 'grow' },
-            h('span', { class: 'eyebrow' }, 'Community'),
-            h('h1', null, 'Welcome & goodbye'),
-            h('p', { class: 'muted', style: { marginTop: '6px' } }, 'Greet new members with your own message and a card made for them, and post a goodbye when someone leaves. Design every part of the card. The bot posts while this app is open or in the tray.'),
-          ),
-          h('button', { class: 'btn primary', disabled: !owners.length || !page.data, onclick: () => page.edit(null) }, icon('plus'), 'Set up a server'),
-        ),
-        content,
+        { class: 'ca-stats' },
+        kindStat('welcome'),
+        kindStat('goodbye'),
+        CA.stat({ icon: 'users', label: 'Next member', value: members ? `#${fmtNum(members + 1)}` : '—', sub: 'What {count} shows when they join' }),
       ),
+    );
+    parts.push(h('div', { class: 'wel-kinds' }, WelcomeCard.KINDS.map((kind) => WelcomePage.kindCard(s, kind, bot, scope))));
+    parts.push(
+      CA.tools('More', [
+        { icon: 'trash', title: 'Stop welcome and goodbye messages', text: 'Removes the settings and card designs from the app. Messages already posted stay in Discord.', danger: true, button: h('button', { class: 'btn sm danger', onclick: () => WelcomePage.remove(s) }, icon('trash'), 'Remove') },
+      ]),
+    );
+    return parts;
+  },
+
+  // A welcome or goodbye: on or off right here, where it goes, and what it looks like.
+  kindCard(s, kind, bot, scope) {
+    const k = s[kind];
+    const t = WELCOME_KIND_TEXT[kind];
+    const toggle = switchEl(k.enabled, (on) => WelcomePage.quickToggle(s, kind, on));
+    toggle.title = k.enabled ? `Stop posting ${t.label.toLowerCase()}s` : `Post ${t.label.toLowerCase()}s`;
+    const test = h('button', { class: 'btn sm ghost', disabled: !k.channelId, title: k.channelId ? 'Posts one now with your bot as the member. Nobody is pinged.' : 'Pick a channel first' }, icon('send'), 'Send a test');
+    test.addEventListener('click', withBusy(test, async () => {
+      await api('welcome:test', s.botId, s.guildId, kind, k);
+      toast(`Test ${kind} posted in #${k.channelName}`);
+    }));
+    const vars = WelcomePage.sampleVars(bot, s.guildName || scope.name, scope.guild?.approximate_member_count ?? null);
+    return h(
+      'section',
+      { class: `card wel-kind ${k.enabled ? 'on' : 'off'}` },
+      h('div', { class: 'wel-kind-head' }, h('span', { class: 'ca-icon' }, icon(t.icon)), h('div', { class: 'grow' }, h('h3', null, t.label), h('small', null, k.enabled ? `${t.when}, in #${k.channelName || k.channelId}` : 'Off · not posting')), toggle),
+      s.problems[kind] ? CA.error(s.problems[kind]) : null,
+      k.message.trim() || k.showCard ? WelcomePage.messagePreview(bot, k, vars) : h('div', { class: 'ca-empty-line' }, icon('type'), 'No message and no card yet.'),
+      h(
+        'div',
+        { class: 'row wrap wel-kind-meta' },
+        k.channelId ? CA.chip('hash', k.channelName || k.channelId) : CA.chip('alert', 'No channel picked'),
+        CA.chip(k.showCard ? 'image' : 'type', k.showCard ? 'With a card' : 'Text only'),
+        kind === 'welcome' && k.ping ? CA.chip('bell', 'Pings them') : null,
+        k.skipBots ? CA.chip('bot', 'Skips bots') : null,
+      ),
+      h('div', { class: 'row wrap wel-kind-foot' }, h('button', { class: 'btn sm', onclick: () => WelcomePage.edit(s, kind) }, icon('edit'), `Edit the ${t.label.toLowerCase()}`), test),
     );
   },
 
-  serverCard(s) {
-    const bot = App.bot(s.botId);
-    const kindRow = (kind) => {
-      const k = s[kind];
-      const thumb = h('canvas', { class: 'welcome-thumb', width: WelcomeCard.WIDTH, height: WelcomeCard.HEIGHT });
-      if (k.showCard) WelcomePage.drawPreview(thumb, k.card, WelcomePage.sampleVars(bot, s.guildName), bot);
-      return h(
-        'div',
-        { class: 'welcome-kind' },
-        k.showCard ? thumb : h('div', { class: 'welcome-thumb empty-thumb' }, icon('type'), 'Text only'),
-        h(
-          'div',
-          { class: 'grow', style: { minWidth: 0 } },
-          h('div', { class: 'row', style: { gap: '8px' } }, h('b', null, WELCOME_KIND_TEXT[kind].label), h('span', { class: `badge ${k.enabled ? 'teal' : ''}` }, k.enabled ? 'On' : 'Off')),
-          h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)', marginTop: '4px' } }, k.enabled ? `When someone ${WELCOME_KIND_TEXT[kind].event} → #${k.channelName || k.channelId}` : 'Not posting'),
-          h('div', { class: 'secondary ellipsis', style: { marginTop: '4px' } }, k.message),
-          s.problems[kind] ? h('div', { class: 'callout warn', style: { marginTop: '8px' } }, icon('alert'), h('div', null, s.problems[kind])) : null,
-        ),
-      );
-    };
-    const anyOn = s.welcome.enabled || s.goodbye.enabled;
-    return h(
-      'div',
-      { class: 'card' },
-      h('div', { class: 'card-head' }, icon('door'), h('h3', { class: 'grow ellipsis' }, s.guildName || 'A server'), h('span', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, `via ${bot ? displayName(bot) : 'a removed bot'}`)),
-      anyOn && !s.membersIntent
-        ? h(
-            'div',
-            { class: 'callout warn', style: { marginBottom: '12px' } },
-            icon('alert'),
-            h('div', null, h('b', null, 'Turn on the Server Members Intent. '), "Without it Discord doesn't tell the bot when members join or leave. In the Developer Portal, open your bot → Bot → Privileged Gateway Intents, turn on Server Members Intent and save. Then press Refresh on the bot's page here.", ' ', h('a', { href: '#', onclick: (e) => { e.preventDefault(); openExternal(DEV_PORTAL); } }, 'Open the Developer Portal')),
-          )
-        : null,
-      h('div', { class: 'stack', style: { gap: '12px' } }, kindRow('welcome'), kindRow('goodbye')),
-      h(
-        'div',
-        { class: 'row wrap', style: { marginTop: '14px' } },
-        h('button', { class: 'btn sm', onclick: () => WelcomePage.edit(s) }, icon('edit'), 'Edit'),
-        h('div', { class: 'grow' }),
-        h('button', { class: 'btn sm danger', onclick: () => WelcomePage.remove(s) }, icon('trash'), 'Remove'),
-      ),
-    );
+  // The switch on a welcome or goodbye: saves just that. With no channel picked yet, opens the editor.
+  async quickToggle(s, kind, on) {
+    if (on && !s[kind].channelId) {
+      await WelcomePage.edit(s, kind, true);
+      return WelcomePage.rerender();
+    }
+    const draft = JSON.parse(JSON.stringify({ botId: s.botId, guildId: s.guildId, guildName: s.guildName, welcome: s.welcome, goodbye: s.goodbye }));
+    draft[kind].enabled = on;
+    try {
+      WelcomePage.data = await api('welcome:save', s.botId, s.guildId, draft);
+      toast(`${WELCOME_KIND_TEXT[kind].label} messages ${on ? 'on' : 'off'}`);
+      App.refreshStatus();
+    } catch (err) {
+      toastError(err);
+    }
+    WelcomePage.rerender();
   },
 
   async remove(s) {
@@ -146,68 +199,50 @@ const WelcomePage = {
     try {
       WelcomePage.data = await api('welcome:remove', s.botId, s.guildId);
       toast('Removed');
+      App.refreshStatus();
     } catch (err) {
       toastError(err);
     }
     WelcomePage.rerender();
   },
 
-  async edit(existing) {
-    const owners = App.bots.filter((b) => b.type !== 'mod');
+  // The editor. startKind: open on the welcome or the goodbye; turnOn: switch that one on.
+  async edit(existing, startKind = 'welcome', turnOn = false) {
+    const scope = Community.scope();
+    if (!scope) return;
     const draft = existing
       ? JSON.parse(JSON.stringify({ botId: existing.botId, guildId: existing.guildId, guildName: existing.guildName, welcome: existing.welcome, goodbye: existing.goodbye }))
-      : { botId: owners[0].id, guildId: '', guildName: '', welcome: { ...WelcomeCard.normalizeKind({ enabled: true }, 'welcome') }, goodbye: WelcomeCard.normalizeKind({}, 'goodbye') };
-    if (!App.bot(draft.botId)) draft.botId = owners[0].id;
-    let kind = 'welcome';
+      : { botId: scope.botId, guildId: scope.guildId, guildName: '', welcome: { ...WelcomeCard.normalizeKind({ enabled: true }, 'welcome') }, goodbye: WelcomeCard.normalizeKind({}, 'goodbye') };
+    draft.guildName = scope.guild?.name || draft.guildName || scope.name;
+    if (turnOn) draft[startKind].enabled = true;
+    let kind = startKind;
     let channels = [];
-    let memberCount = null;
+    let memberCount = scope.guild?.approximate_member_count ?? null;
+    let cardTab = 'style';
+    let lastCardInput = null;
 
-    const options = (sel, list, value) => {
-      sel.replaceChildren(...list.map(([v, label]) => h('option', { value: v }, label)));
-      sel.value = list.some(([v]) => v === value) ? value : list[0]?.[0] || '';
-    };
-    const botSel = selectEl(owners.map((b) => [b.id, displayName(b)]), draft.botId, (v) => { draft.botId = v; draft.guildId = ''; loadGuilds(); drawPreview(); });
-    const guildSel = selectEl([['', 'Loading servers…']], '');
-    botSel.disabled = !!existing;
-    guildSel.disabled = !!existing;
-    guildSel.addEventListener('change', () => { draft.guildId = guildSel.value; draft.guildName = guildSel.selectedOptions[0]?.textContent || ''; loadServer(); });
-
-    const loadGuilds = async () => {
-      options(guildSel, [['', 'Loading servers…']], '');
-      let guilds = [];
-      try {
-        guilds = await SocialPage.guildsFor(draft.botId);
-        options(guildSel, [['', guilds.length ? 'Pick a server…' : 'This bot is in no servers'], ...guilds.map((g) => [g.id, g.name])], draft.guildId);
-      } catch (err) {
-        options(guildSel, [['', `Couldn't load servers: ${err.message}`]], '');
-      }
-      draft.guildId = guildSel.value;
-      if (draft.guildId) draft.guildName = guildSel.selectedOptions[0]?.textContent || draft.guildName;
-      loadServer();
-    };
     const loadServer = async () => {
       channels = [];
-      memberCount = null;
-      if (draft.guildId) {
-        try {
-          const [list, guild] = await Promise.all([rest(draft.botId, 'GET', `/guilds/${draft.guildId}/channels`), rest(draft.botId, 'GET', `/guilds/${draft.guildId}`, { query: { with_counts: true } }).catch(() => null)]);
-          channels = list.filter((c) => c.type === 0 || c.type === 5).sort((a, b) => a.position - b.position);
-          memberCount = guild?.approximate_member_count ?? null;
-        } catch {
-          channels = [];
-        }
+      try {
+        const [list, guild] = await Promise.all([rest(draft.botId, 'GET', `/guilds/${draft.guildId}/channels`), rest(draft.botId, 'GET', `/guilds/${draft.guildId}`, { query: { with_counts: true } }).catch(() => null)]);
+        channels = list.filter((c) => c.type === 0 || c.type === 5).sort((a, b) => a.position - b.position);
+        memberCount = guild?.approximate_member_count ?? memberCount;
+      } catch {
+        channels = [];
       }
       drawSettings();
     };
 
-    // Welcome / Goodbye switcher
-    const tabs = h('div', { class: 'seg' });
+    // Welcome / Goodbye switcher, with a dot on the ones that are on.
+    const tabs = h('div', { class: 'seg wel-tabs' });
     const drawTabs = () =>
       tabs.replaceChildren(
-        ...WelcomeCard.KINDS.map((k) => h('button', { type: 'button', class: `seg-btn ${k === kind ? 'active' : ''}`, onclick: () => { kind = k; drawTabs(); drawSettings(); } }, WELCOME_KIND_TEXT[k].label, draft[k].enabled ? h('span', { class: 'seg-dot' }) : null)),
+        ...WelcomeCard.KINDS.map((k) =>
+          h('button', { type: 'button', class: `seg-btn ${k === kind ? 'active' : ''}`, onclick: () => { kind = k; drawTabs(); drawSettings(); } }, icon(WELCOME_KIND_TEXT[k].icon), WELCOME_KIND_TEXT[k].label, h('span', { class: `wel-tab-dot ${draft[k].enabled ? 'on' : ''}`, title: draft[k].enabled ? 'On' : 'Off' })),
+        ),
       );
 
-    const settingsHost = h('div', { class: 'stack', style: { gap: '12px' } });
+    const settingsHost = h('div', { class: 'ca-form-stack' });
     const color = (value, onChange) => {
       const input = h('input', { type: 'color', class: 'color-input', value });
       input.addEventListener('input', () => { onChange(input.value); drawPreviewSoon(); });
@@ -216,68 +251,99 @@ const WelcomePage = {
 
     function drawSettings() {
       const k = draft[kind];
+      const t = WELCOME_KIND_TEXT[kind];
       const card = k.card;
       const bg = card.background;
-      const channelSel = selectEl([['', draft.guildId ? (channels.length ? 'Pick a channel…' : 'Loading channels…') : 'Pick a server first'], ...channels.map((c) => [c.id, `#${c.name}`])], k.channelId, (v) => { k.channelId = v; k.channelName = (channels.find((c) => c.id === v)?.name) || ''; });
       if (channels.length && !channels.some((c) => c.id === k.channelId)) k.channelId = '';
+      const channelSel = selectEl([['', channels.length ? 'Pick a channel…' : 'Loading channels…'], ...channels.map((c) => [c.id, `#${c.name}`])], k.channelId, (v) => { k.channelId = v; k.channelName = (channels.find((c) => c.id === v)?.name) || ''; });
       const message = h('textarea', { class: 'textarea', rows: 3, maxlength: WelcomeCard.LIMITS.message, placeholder: WelcomeCard.DEFAULTS[kind].message }, k.message);
       message.addEventListener('input', () => { k.message = message.value; drawPreviewSoon(); });
 
-      const designer = h('div', { class: 'stack', style: { gap: '12px', display: k.showCard ? '' : 'none' } });
+      // The card designer, in three tabs: its style, its background and its words.
+      const designer = h('div', { class: 'ca-form-stack' });
+      const cardTabs = CA.segment([['style', 'Style', 'palette'], ['background', 'Background', 'image'], ['text', 'Text', 'type']], cardTab, (v) => { cardTab = v; drawDesigner(); });
       const drawDesigner = () => {
-        const presets = h('div', { class: 'row wrap', style: { gap: '6px' } }, Object.entries(WelcomeCard.PRESETS).map(([id, p]) => h('button', { type: 'button', class: 'btn sm ghost welcome-preset', onclick: () => { k.card = WelcomeCard.applyPreset(k.card, id); drawSettings(); drawPreview(); } }, h('span', { class: 'welcome-swatch', style: { background: p.background.type === 'gradient' ? `linear-gradient(135deg, ${p.background.from}, ${p.background.to})` : p.background.color } }), p.name)));
-        let bgControls;
-        if (bg.type === 'gradient') {
-          bgControls = h('div', { class: 'row wrap', style: { gap: '10px' } }, field('From', color(bg.from, (v) => (bg.from = v))), field('To', color(bg.to, (v) => (bg.to = v))), field('Direction', selectEl([['diagonal', 'Diagonal'], ['horizontal', 'Left to right'], ['vertical', 'Top to bottom']], bg.direction, (v) => { bg.direction = v; drawPreview(); })));
-        } else if (bg.type === 'color') {
-          bgControls = field('Colour', color(bg.color, (v) => (bg.color = v)));
+        let parts;
+        if (cardTab === 'style') {
+          const presets = h(
+            'div',
+            { class: 'wel-presets' },
+            Object.entries(WelcomeCard.PRESETS).map(([id, p]) =>
+              h(
+                'button',
+                { type: 'button', class: 'wel-preset', title: `Use the ${p.name} colours and font`, onclick: () => { k.card = WelcomeCard.applyPreset(k.card, id); drawSettings(); drawPreview(); } },
+                h('span', { class: 'wel-preset-swatch', style: { background: p.background.type === 'gradient' ? `linear-gradient(135deg, ${p.background.from}, ${p.background.to})` : p.background.color, color: p.title, fontFamily: p.font === 'Silkscreen' ? 'Silkscreen, monospace' : 'Poppins, sans-serif' } }, 'Aa'),
+                h('span', { class: 'ellipsis' }, p.name),
+              ),
+            ),
+          );
+          parts = [
+            field('Quick styles', presets),
+            h(
+              'div',
+              { class: 'ca-grid2' },
+              field('Layout', CA.segment([['center', 'Avatar on top'], ['left', 'Avatar on the left']], card.layout, (v) => { card.layout = v; drawPreview(); })),
+              field('Font', selectEl(WelcomeCard.FONTS.map((f) => [f, f === 'Silkscreen' ? 'Silkscreen (pixel)' : f]), card.font, (v) => { card.font = v; drawPreview(); })),
+            ),
+            h('div', { class: 'row wrap wel-ring' }, field('Avatar ring', color(card.ring, (v) => (card.ring = v))), switchEl(card.shadow, (v) => { card.shadow = v; drawPreview(); }, 'Shadow behind the text')),
+          ];
+        } else if (cardTab === 'background') {
+          let controls;
+          if (bg.type === 'gradient') {
+            controls = h('div', { class: 'row wrap wel-colors' }, field('From', color(bg.from, (v) => (bg.from = v))), field('To', color(bg.to, (v) => (bg.to = v))), h('div', { class: 'grow' }, field('Direction', selectEl([['diagonal', 'Diagonal'], ['horizontal', 'Left to right'], ['vertical', 'Top to bottom']], bg.direction, (v) => { bg.direction = v; drawPreview(); }))));
+          } else if (bg.type === 'color') {
+            controls = field('Colour', color(bg.color, (v) => (bg.color = v)));
+          } else {
+            const choose = h('button', { type: 'button', class: 'btn sm' }, icon('upload'), bg.image ? 'Change image' : 'Choose an image…');
+            choose.addEventListener('click', withBusy(choose, async () => {
+              const picked = await api('welcome:pickBackground');
+              if (!picked) return;
+              WelcomePage.images[picked.image] = picked.dataUrl;
+              bg.image = picked.image;
+              drawDesigner();
+              drawPreview();
+            }));
+            const darken = h('input', { type: 'range', min: 0, max: 85, step: 5, value: Math.round(bg.darken * 100), class: 'wel-range' });
+            const darkenLabel = h('span', { class: 'wel-range-label' }, `${Math.round(bg.darken * 100)}%`);
+            darken.addEventListener('input', () => { bg.darken = Number(darken.value) / 100; darkenLabel.textContent = `${darken.value}%`; drawPreviewSoon(); });
+            controls = h(
+              'div',
+              { class: 'ca-form-stack' },
+              h('div', { class: 'wel-upload' }, icon('image'), h('div', { class: 'grow' }, h('b', null, bg.image ? 'Image chosen' : 'No image yet'), h('small', null, bg.image ? 'It fills the card, cropped to fit.' : 'PNG, JPG, WebP or GIF, up to 8 MB. About 1024 × 450 looks best.')), choose),
+              field('Darken the image so the text stands out', h('div', { class: 'row' }, darken, darkenLabel)),
+            );
+          }
+          parts = [field('Background', CA.segment([['gradient', 'Gradient'], ['color', 'One colour'], ['image', 'Your image']], bg.type, (v) => { bg.type = v; drawDesigner(); drawPreview(); })), controls];
         } else {
-          const choose = h('button', { type: 'button', class: 'btn sm' }, icon('image'), bg.image ? 'Change image' : 'Choose image…');
-          choose.addEventListener('click', withBusy(choose, async () => {
-            const picked = await api('welcome:pickBackground');
-            if (!picked) return;
-            WelcomePage.images[picked.image] = picked.dataUrl;
-            bg.image = picked.image;
-            drawDesigner();
-            drawPreview();
-          }));
-          const darken = h('input', { type: 'range', min: 0, max: 85, step: 5, value: Math.round(bg.darken * 100), class: 'welcome-range' });
-          const darkenLabel = h('span', { class: 'subtle' }, `${Math.round(bg.darken * 100)}%`);
-          darken.addEventListener('input', () => { bg.darken = Number(darken.value) / 100; darkenLabel.textContent = `${darken.value}%`; drawPreviewSoon(); });
-          bgControls = h('div', { class: 'stack', style: { gap: '8px' } }, h('div', { class: 'row wrap' }, choose, h('span', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, bg.image ? 'Image chosen. It fills the card, cropped to fit.' : 'PNG, JPG, WebP or GIF, up to 8 MB. About 1024 × 450 looks best.')), field('Darken the image (so the text stands out)', h('div', { class: 'row' }, darken, darkenLabel)));
+          // One line of card text: its words, colour and size.
+          const textLine = (key, label, placeholder) => {
+            const line = card[key];
+            const input = h('input', { class: 'input', value: line.text, maxlength: WelcomeCard.LIMITS[key], placeholder });
+            input.addEventListener('input', () => { line.text = input.value; drawPreviewSoon(); });
+            input.addEventListener('focus', () => (lastCardInput = input));
+            const [min, max] = WelcomeCard.SIZE_RANGE;
+            const size = h('input', { type: 'range', class: 'wel-size', min: min * 100, max: max * 100, step: 5, value: Math.round(line.size * 100), title: 'Text size' });
+            const sizeLabel = h('span', { class: 'wel-range-label' }, `${Math.round(line.size * 100)}%`);
+            size.addEventListener('input', () => { line.size = Number(size.value) / 100; sizeLabel.textContent = `${size.value}%`; drawPreviewSoon(); });
+            return h('div', { class: 'wel-line' }, field(label, input), field('Colour', color(line.color, (v) => (line.color = v))), field('Size', h('div', { class: 'row', style: { gap: '6px' } }, size, sizeLabel)));
+          };
+          const lines = [textLine('title', 'Big text', 'e.g. Welcome, {user}!'), textLine('subtitle', 'Small text', 'e.g. You are member #{count}'), textLine('extra', 'Extra line (optional)', 'e.g. Read #rules to get started')];
+          lastCardInput = lines[0].querySelector('input');
+          parts = [...lines, CA.vars(() => lastCardInput, WELCOME_CARD_VARS), h('div', { class: 'hint' }, 'Text that is too long shrinks to fit.')];
         }
-        // One line of card text: its words, colour and size.
-        const textLine = (key, label, placeholder) => {
-          const line = card[key];
-          const input = h('input', { class: 'input', value: line.text, maxlength: WelcomeCard.LIMITS[key], placeholder });
-          input.addEventListener('input', () => { line.text = input.value; drawPreviewSoon(); });
-          const [min, max] = WelcomeCard.SIZE_RANGE;
-          const size = h('input', { type: 'range', class: 'welcome-size', min: min * 100, max: max * 100, step: 5, value: Math.round(line.size * 100), title: 'Text size' });
-          const sizeLabel = h('span', { class: 'subtle welcome-size-label' }, `${Math.round(line.size * 100)}%`);
-          size.addEventListener('input', () => { line.size = Number(size.value) / 100; sizeLabel.textContent = `${size.value}%`; drawPreviewSoon(); });
-          return h('div', { class: 'welcome-text-row' }, field(label, input), field('Colour', color(line.color, (v) => (line.color = v))), field('Size', h('div', { class: 'row', style: { gap: '6px' } }, size, sizeLabel)));
-        };
-        designer.replaceChildren(
-          field('Quick styles', presets),
-          h('div', { class: 'grid cols-2', style: { gap: '12px' } }, field('Layout', selectEl([['center', 'Avatar on top, centred'], ['left', 'Avatar on the left']], card.layout, (v) => { card.layout = v; drawPreview(); })), field('Font', selectEl(WelcomeCard.FONTS.map((f) => [f, f === 'Silkscreen' ? 'Silkscreen (pixel)' : f]), card.font, (v) => { card.font = v; drawPreview(); }))),
-          field('Background', selectEl([['gradient', 'Gradient'], ['color', 'One colour'], ['image', 'Your own image']], bg.type, (v) => { bg.type = v; drawDesigner(); drawPreview(); })),
-          bgControls,
-          textLine('title', 'Big text', 'e.g. Welcome, {user}!'),
-          textLine('subtitle', 'Small text', 'e.g. You are member #{count}'),
-          textLine('extra', 'Extra line (optional)', 'e.g. Read #rules to get started'),
-          h('div', { class: 'hint', style: { marginTop: '-4px' } }, 'Card text can use {user}, {username}, {server} and {count}. Text that is too long shrinks to fit.'),
-          h('div', { class: 'row wrap', style: { gap: '18px', alignItems: 'flex-end' } }, field('Avatar ring', color(card.ring, (v) => (card.ring = v))), switchEl(card.shadow, (v) => { card.shadow = v; drawPreview(); }, 'Shadow behind text')),
-        );
+        designer.replaceChildren(...parts);
       };
       drawDesigner();
 
       settingsHost.replaceChildren(
-        switchEl(k.enabled, (v) => { k.enabled = v; drawTabs(); }, WELCOME_KIND_TEXT[kind].on),
-        field('Post in', channelSel),
-        field('Message', message, 'You can use {mention}, {user}, {username}, {server} and {count} (member count). Leave it empty to post just the card.'),
-        h('div', { class: 'row wrap', style: { gap: '18px' } }, kind === 'welcome' ? switchEl(k.ping, (v) => { k.ping = v; }, 'Ping the new member') : null, switchEl(k.skipBots, (v) => { k.skipBots = v; }, kind === 'welcome' ? 'Skip bots that join' : 'Skip bots that leave')),
-        switchEl(k.showCard, (v) => { k.showCard = v; designer.style.display = v ? '' : 'none'; drawPreview(); }, 'Include a card'),
-        designer,
+        h('div', { class: `wel-onbar ${k.enabled ? 'on' : ''}` }, switchEl(k.enabled, (v) => { k.enabled = v; drawTabs(); settingsHost.firstChild.classList.toggle('on', v); }, t.on)),
+        CA.section(
+          { icon: 'post', title: 'Message', sub: 'Where it goes and what it says' },
+          field('Post in', channelSel),
+          h('div', { class: 'field' }, h('label', null, 'Message'), message, CA.vars(message, WELCOME_VARS), h('div', { class: 'hint' }, 'Leave it empty to post just the card. {count} is the member count.')),
+          h('div', { class: 'row wrap wel-opts' }, kind === 'welcome' ? switchEl(k.ping, (v) => { k.ping = v; }, 'Ping the new member') : null, switchEl(k.skipBots, (v) => { k.skipBots = v; }, kind === 'welcome' ? 'Skip bots that join' : 'Skip bots that leave')),
+        ),
+        CA.section({ icon: 'image', title: 'Card', sub: 'A picture with their avatar and name', toggle: k.showCard, onToggle: (v) => { k.showCard = v; drawPreview(); } }, cardTabs, designer),
       );
       drawPreview();
     }
@@ -300,7 +366,7 @@ const WelcomePage = {
       const mention = bot?.id ? { ...vars, mention: `<@${bot.id}>` } : vars;
       previewText.replaceChildren(...discordText(WelcomeCard.fill(k.message, mention), { users: bot?.id ? [{ id: bot.id, name: displayName(bot) }] : [] }));
       canvas.style.display = k.showCard ? '' : 'none';
-      previewHost.replaceChildren(h('div', { class: 'rr-author' }, h('img', { class: 'avatar', src: userAvatar(bot, 64), width: 32, height: 32, alt: '' }), h('b', null, displayName(bot)), h('span', { class: 'badge peri' }, 'APP')), k.message.trim() ? previewText : '', canvas);
+      previewHost.replaceChildren(CA.author(bot), k.message.trim() ? previewText : '', canvas, !k.message.trim() && !k.showCard ? h('div', { class: 'rr-text', style: { opacity: 0.6 } }, 'Nothing to post: write a message or include a card.') : '');
       const mine = ++drawing;
       if (k.showCard) WelcomePage.drawPreview(canvas, JSON.parse(JSON.stringify(k.card)), vars, bot, () => mine === drawing);
     }
@@ -314,24 +380,22 @@ const WelcomePage = {
 
     drawTabs();
     drawSettings();
-    loadGuilds();
+    loadServer();
 
     return openModal({
-      title: existing ? `Welcome & goodbye in ${existing.guildName || 'this server'}` : 'Set up welcome & goodbye',
+      title: existing ? 'Welcome & goodbye' : 'Set up welcome & goodbye',
       wide: 'xl',
       dismissable: false,
-      body: h(
-        'div',
-        { class: 'rr-editor welcome-editor' },
-        h('div', { class: 'stack', style: { gap: '12px' } }, h('div', { class: 'grid cols-2', style: { gap: '12px' } }, field('Bot', botSel), field('Server', guildSel)), tabs, settingsHost),
-        h(
-          'div',
-          null,
-          h('div', { class: 'label', style: { marginBottom: '8px' } }, 'Preview (with your bot as the member)'),
+      body: CA.editor(
+        'welcome',
+        [CA.where(draft.botId, draft.guildId, draft.guildName), tabs, settingsHost],
+        CA.previewCol(
+          'Preview · your bot stands in for the member',
           previewHost,
-          h('div', { class: 'row wrap', style: { marginTop: '10px' } }, testBtn, h('span', { class: 'subtle grow', style: { fontSize: 'calc(12rem / 14)' } }, 'Posts this one with your bot as the member. Nobody is pinged.')),
-          h('p', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)', marginTop: '10px' } }, 'The bot needs View Channel, Send Messages and Attach Files in the channel, and the Server Members Intent turned on in the Developer Portal.'),
+          h('div', { class: 'row wrap ca-preview-actions' }, testBtn, h('span', { class: 'hint grow' }, 'Posts this one now, as it is here. Nobody is pinged.')),
+          CA.note('The bot needs View Channel, Send Messages and Attach Files in the channel, and the Server Members Intent turned on in the Developer Portal.'),
         ),
+        'wel-editor',
       ),
       actions: [
         { label: 'Cancel', kind: 'ghost' },
@@ -340,10 +404,11 @@ const WelcomePage = {
           kind: 'primary',
           icon: 'check',
           onClick: async () => {
-            if (!guildSel.value) throw new Error('Pick the server.');
-            const payload = { ...draft, guildId: guildSel.value, guildName: guildSel.selectedOptions[0]?.textContent || draft.guildName };
+            if (!draft.guildId) throw new Error('Pick the server.');
+            const payload = { ...draft };
             WelcomePage.data = await api('welcome:save', draft.botId, payload.guildId, payload);
             toast('Welcome & goodbye saved');
+            App.refreshStatus();
             WelcomePage.rerender();
           },
         },

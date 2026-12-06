@@ -1,0 +1,343 @@
+/* The server builder (js/builder.js) and its templates (js/templates.js), v2: three steps (start from a
+   template → edit roles & channels → review & build) under Build & backups. Every class starts with bld-.
+   Built from the tokens and components in css/base.css; the Discord preview (.bld-dc) always uses
+   Discord's dark colours, like the other Discord previews. Works from a 580px wide content area. */
+
+.bld { container: bld / inline-size; display: flex; flex-direction: column; gap: 18px; min-width: 0; }
+.bld-stack { display: flex; flex-direction: column; gap: 28px; }
+.bld-stack-sm { display: flex; flex-direction: column; gap: 12px; }
+.bld-hint { font-size: calc(12.5rem / 14); color: var(--subtle); line-height: 1.45; }
+
+/* ---------- Header and steps ---------- */
+.bld-head { display: flex; align-items: flex-end; flex-wrap: wrap; gap: 12px 16px; }
+.bld-head-text { flex: 1 1 240px; min-width: 0; }
+.bld-head-text h2 { font-size: calc(24rem / 14); letter-spacing: -0.025em; }
+.bld-head-text p { margin-top: 4px; font-size: calc(13.5rem / 14); }
+.bld-head-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-left: auto; }
+
+.bld-steps { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 4px; padding: 5px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); }
+.bld-step { position: relative; display: flex; align-items: center; gap: 11px; min-width: 0; padding: 10px 12px; border: 0; border-radius: var(--radius-sm); background: transparent; color: var(--muted); text-align: left; cursor: pointer; transition: background 0.15s ease; }
+.bld-step:hover:not(:disabled) { background: var(--hover-soft); }
+.bld-step:disabled { cursor: not-allowed; opacity: 0.5; }
+.bld-step.active { background: var(--selection); }
+/* A thin line between steps, like a path. */
+.bld-step + .bld-step::before { content: ''; position: absolute; left: -3px; top: 30%; bottom: 30%; width: 1px; background: var(--border); }
+.bld-step.active::before, .bld-step.active + .bld-step::before { opacity: 0; }
+.bld-step-num { width: 30px; height: 30px; flex-shrink: 0; display: grid; place-items: center; border-radius: 50%; border: 1.5px solid var(--border-strong); font: 600 calc(13.5rem / 14) / 1 var(--font-display); color: var(--muted); transition: background 0.15s ease, color 0.15s ease; }
+.bld-step-num svg { width: 15px; height: 15px; }
+.bld-step.active .bld-step-num { background: var(--accent); border-color: var(--accent); color: var(--on-accent); }
+.bld-step.done .bld-step-num { background: var(--accent-soft); border-color: transparent; color: var(--accent-text); }
+.bld-step-text { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.bld-step-text b, .bld-step-text small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bld-step-text b { font-weight: 600; font-size: calc(13.5rem / 14); color: var(--text); }
+.bld-step:not(.active):not(.done) .bld-step-text b { color: var(--muted); }
+.bld-step-text small { font-size: calc(12rem / 14); color: var(--subtle); }
+.bld-step-text small.warn { color: var(--accent-2-text); }
+@container bld (max-width: 660px) {
+  .bld-step { flex-direction: column; align-items: flex-start; gap: 6px; padding: 10px; }
+  .bld-step-num { width: 26px; height: 26px; }
+  .bld-step-text { width: 100%; }
+}
+
+/* The bar that follows you down the page: the layout's counts, Back, and the step's one action. */
+.bld-dock {
+  position: sticky;
+  bottom: 14px;
+  z-index: 5;
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 10px 14px;
+  padding: 9px 9px 9px 14px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border-strong);
+  background: var(--surface-2);
+  box-shadow: var(--shadow);
+}
+.bld-dock-sum { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 4px 8px; font-size: calc(13rem / 14); color: var(--muted); }
+.bld-dock-icon { width: 28px; height: 28px; display: grid; place-items: center; border-radius: var(--radius-xs); background: var(--hover); font-size: calc(15rem / 14); line-height: 1; flex-shrink: 0; }
+.bld-sep { color: var(--subtle); }
+.bld-dock-sum .badge { margin-left: 4px; }
+.bld-dock-actions { display: flex; gap: 8px; margin-left: auto; }
+
+/* ---------- Sections and cards ---------- */
+.bld-section { display: flex; flex-direction: column; gap: 12px; min-width: 0; }
+.bld-section-head h3 { font-family: var(--font-display); font-size: calc(17rem / 14); font-weight: 600; letter-spacing: -0.01em; }
+.bld-section-head .bld-hint { margin-top: 2px; }
+
+.bld-card { display: flex; flex-direction: column; gap: 14px; padding: 16px; }
+.bld-card-head { display: flex; align-items: flex-start; flex-wrap: wrap; gap: 10px 12px; min-width: 0; }
+.bld-card-head > .grow { flex: 1 1 220px; }
+.bld-card-head h3 { display: flex; align-items: center; gap: 8px; font-size: calc(15rem / 14); line-height: 1.35; }
+.bld-card-head .bld-hint { margin-top: 1px; }
+.bld-card-actions { display: flex; flex-wrap: wrap; gap: 6px; margin-left: auto; }
+.bld-card-icon { --tone: var(--accent); width: 36px; height: 36px; flex-shrink: 0; display: grid; place-items: center; border-radius: calc(9px * var(--round) + 3px); background: color-mix(in srgb, var(--tone) 15%, transparent); color: var(--tone); }
+.bld-card-icon svg { width: 18px; height: 18px; }
+.bld-count { display: inline-grid; place-items: center; min-width: 22px; height: 20px; padding: 0 7px; border-radius: var(--pill); background: var(--hover); color: var(--muted); font: 600 calc(11.5rem / 14) / 1 var(--font-body); font-variant-numeric: tabular-nums; }
+
+.bld-empty { display: flex; flex-direction: column; align-items: center; gap: 6px; padding: 26px 16px; text-align: center; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); color: var(--muted); }
+.bld-empty > svg { width: 26px; height: 26px; color: var(--subtle); }
+.bld-empty b { color: var(--text); }
+.bld-empty p { max-width: 360px; margin-bottom: 6px; font-size: calc(13rem / 14); }
+
+/* A full-width "add" row under a list. */
+.bld-add-row { display: flex; align-items: center; justify-content: center; gap: 8px; width: 100%; height: 38px; border: 1px dashed var(--border-strong); border-radius: var(--radius-sm); background: transparent; color: var(--muted); font-weight: 600; font-size: calc(13rem / 14); cursor: pointer; transition: border-color 0.15s ease, color 0.15s ease, background 0.15s ease; }
+.bld-add-row svg { width: 15px; height: 15px; }
+.bld-add-row:hover { border-color: var(--accent-line); background: var(--accent-soft); color: var(--accent-text); }
+
+/* ---------- Step 1: template cards (bento tiles) ---------- */
+.bld-tpl-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr)); gap: 12px; }
+.bld-tpl {
+  --tone: var(--accent);
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  min-width: 0;
+  padding: 16px;
+  border-radius: var(--radius);
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  text-align: left;
+  cursor: pointer;
+  transition: border-color 0.15s ease, transform 0.15s var(--ease), background 0.15s ease, box-shadow 0.15s ease;
+}
+.bld-tpl:hover { border-color: color-mix(in srgb, var(--tone) 55%, transparent); transform: translateY(-2px); }
+.bld-tpl.selected { border-color: var(--tone); background: color-mix(in srgb, var(--tone) 9%, var(--surface)); box-shadow: inset 0 0 0 1px var(--tone); }
+.bld-tpl.static { cursor: default; }
+.bld-tpl.static:hover { transform: none; }
+.bld-tpl-top { display: flex; align-items: center; gap: 8px; min-height: 42px; }
+.bld-tpl-icon { width: 42px; height: 42px; flex-shrink: 0; display: grid; place-items: center; border-radius: calc(11px * var(--round) + 3px); background: color-mix(in srgb, var(--tone) 16%, transparent); color: var(--tone); font-size: calc(21rem / 14); line-height: 1; }
+.bld-tpl-icon svg { width: 20px; height: 20px; }
+.bld-tpl-picked { display: inline-flex; align-items: center; gap: 4px; height: 22px; padding: 0 9px 0 7px; border-radius: var(--pill); background: var(--tone); color: var(--bg); font-size: calc(11.5rem / 14); font-weight: 700; white-space: nowrap; }
+.bld-tpl-picked svg { width: 12px; height: 12px; }
+.bld-tpl-del { margin: -4px -6px -4px 0; }
+.bld-tpl-name { font-family: var(--font-display); font-size: calc(16rem / 14); font-weight: 600; letter-spacing: -0.01em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bld-tpl-desc { min-height: calc(2 * 1.4em); font-size: calc(12.5rem / 14); line-height: 1.4; color: var(--muted); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bld-tpl-dots { display: flex; align-items: center; gap: 4px; min-height: 14px; overflow: hidden; font-size: calc(11.5rem / 14); color: var(--subtle); }
+.bld-dot { width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0; box-shadow: 0 0 0 1px color-mix(in srgb, var(--text) 14%, transparent); }
+.bld-tpl-counts { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; margin-top: auto; padding-top: 10px; border-top: 1px solid var(--border); }
+.bld-tpl-count { min-width: 0; }
+.bld-tpl-count b { display: block; font-family: var(--font-display); font-size: calc(19rem / 14); font-weight: 700; line-height: 1.1; letter-spacing: -0.02em; font-variant-numeric: tabular-nums; }
+.bld-tpl-count span { display: block; font-size: calc(11.5rem / 14); color: var(--subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+/* Copy this server / Import a file. */
+.bld-tpl-action { border-style: dashed; border-color: var(--border-strong); background: transparent; }
+.bld-tpl-action:hover { border-color: var(--border-hover); background: var(--hover-soft); }
+.bld-tpl-action .bld-tpl-icon { background: var(--hover); color: var(--muted); }
+.bld-tpl-action:hover .bld-tpl-icon { color: var(--text); }
+.bld-tpl-action:disabled { cursor: progress; opacity: 0.7; transform: none; }
+.bld-tpl.spin .bld-tpl-icon svg { animation: spin 0.8s linear infinite; }
+
+/* ---------- Step 2: roles and channels ---------- */
+.bld-edit { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+@container bld (min-width: 1040px) { .bld-edit { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); } }
+
+.bld-list { display: flex; flex-direction: column; gap: 2px; margin: 0 -8px; }
+.bld-row { position: relative; display: flex; align-items: center; gap: 8px; min-width: 0; padding: 8px; border-radius: var(--radius-sm); transition: background 0.12s ease; }
+.bld-row:hover, .bld-row:focus-within { background: var(--hover-soft); }
+
+/* The drag handle: always there, clearer on hover. */
+.bld-grip { width: 18px; height: 30px; flex-shrink: 0; display: grid; place-items: center; border-radius: var(--radius-xs); color: var(--subtle); cursor: grab; opacity: 0.55; transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease; }
+.bld-grip svg { width: 15px; height: 15px; }
+.bld-row:hover > .bld-grip, .bld-cat-head:hover > .bld-grip, .bld-grip:focus-visible { opacity: 1; }
+.bld-grip:hover { background: var(--hover); color: var(--text); }
+.bld-grip:active { cursor: grabbing; }
+.bld-dragging { opacity: 0.4; }
+.bld-drop-before { box-shadow: inset 0 2px 0 var(--accent); }
+.bld-drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.bld-cat.bld-drop-before { box-shadow: 0 -3px 0 var(--accent); }
+.bld-cat.bld-drop-after { box-shadow: 0 3px 0 var(--accent); }
+.bld-drop-in { background: var(--accent-soft) !important; box-shadow: inset 0 0 0 1px var(--accent-line); }
+
+/* Fields edited in place: plain text until you point at them. */
+.input.bld-inline:not(:hover):not(:focus) { background: transparent; border-color: transparent; }
+.bld-name { flex: 1 1 140px; min-width: 0; font-weight: 600; text-overflow: ellipsis; }
+.bld-missing .input.bld-inline.bld-name:not(:focus) { border-color: var(--accent-2-line); background: var(--accent-2-soft); }
+.bld-del { color: var(--subtle); }
+
+/* Roles: handle, colour, then the name over its preset and flags. */
+.bld-role { padding: 7px 8px; gap: 10px; }
+input[type='color'].bld-swatch { width: 30px; height: 30px; border-radius: 50%; }
+input[type='color'].bld-swatch::-webkit-color-swatch-wrapper { padding: 3px; }
+input[type='color'].bld-swatch::-webkit-color-swatch { border-radius: 50%; }
+/* The name, then its preset and flags: on one line when there's room, else under the name. */
+.bld-role-main { flex: 1; min-width: 0; display: flex; align-items: center; flex-wrap: wrap; gap: 6px 10px; }
+.bld-role .bld-name { flex: 1 1 160px; height: 32px; font-size: calc(14rem / 14); }
+.bld-role-meta { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; }
+.bld-preset { width: auto; min-width: 118px; max-width: 170px; }
+.bld-toggle { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border-radius: var(--radius-xs); border: 1px solid var(--border-strong); background: transparent; color: var(--subtle); font-size: calc(12.5rem / 14); font-weight: 500; white-space: nowrap; cursor: pointer; transition: color 0.15s ease, border-color 0.15s ease, background 0.15s ease; }
+.bld-toggle svg { width: 13px; height: 13px; }
+.bld-toggle:hover { color: var(--text); border-color: var(--border-hover); }
+.bld-toggle.on { color: var(--accent-text); border-color: var(--accent-line); background: var(--accent-soft); }
+/* A narrow roles list (next to the channels) keeps the flags as icons; their titles say what they do. */
+.bld-list { container: bldroles / inline-size; }
+@container bldroles (max-width: 540px) {
+  .bld-toggle { width: 30px; padding: 0; justify-content: center; }
+  .bld-toggle > span { display: none; }
+}
+
+/* Categories: a well each, with a header that folds it. */
+.bld-cats { container: bldchan / inline-size; display: flex; flex-direction: column; gap: 10px; }
+.bld-cat { min-width: 0; border: 1px solid var(--border); border-radius: var(--radius-sm); background: var(--bg-2); transition: box-shadow 0.12s ease; }
+.bld-cat-head { display: flex; align-items: center; gap: 4px; min-width: 0; padding: 6px 8px 6px 4px; border-radius: var(--radius-sm); }
+.bld-cat:not(.folded) .bld-cat-head { border-bottom: 1px solid var(--border); border-radius: var(--radius-sm) var(--radius-sm) 0 0; }
+.bld-chevron svg { transition: transform 0.15s var(--ease); }
+.bld-cat.folded .bld-chevron svg { transform: rotate(-90deg); }
+.bld-cat-icon { width: 16px; height: 16px; margin: 0 2px 0 4px; color: var(--subtle); flex-shrink: 0; }
+.bld-cat-name { flex: 1 1 120px; min-width: 0; font-size: calc(12.5rem / 14); font-weight: 700; letter-spacing: 0.05em; text-transform: uppercase; text-overflow: ellipsis; }
+.bld-cat-name::placeholder { font-weight: 500; letter-spacing: 0; text-transform: none; }
+.bld-cat-count { min-width: 22px; padding: 0 4px; text-align: center; font-size: calc(11.5rem / 14); font-weight: 600; color: var(--subtle); font-variant-numeric: tabular-nums; }
+.bld-cat-body { display: flex; flex-direction: column; gap: 1px; padding: 6px; }
+.bld-cat-empty { padding: 8px 10px; font-size: calc(12.5rem / 14); color: var(--subtle); }
+
+/* Channels: handle, type, name, topic, flags. */
+.bld-chan { gap: 6px; padding: 4px 6px; }
+.bld-type { --type: var(--muted); position: relative; width: 30px; height: 30px; flex-shrink: 0; display: grid; place-items: center; border-radius: var(--radius-xs); background: color-mix(in srgb, var(--type) 14%, transparent); color: var(--type); transition: box-shadow 0.12s ease; }
+.bld-type svg { width: 15px; height: 15px; }
+.bld-type:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--type) 45%, transparent); }
+.bld-type:focus-within { outline: 2px solid var(--accent); outline-offset: 1px; }
+.bld-type-select { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; border: 0; cursor: pointer; }
+.bld-type-select option { background: var(--surface); color: var(--text); }
+/* Each type has a colour: text stays neutral. */
+.bld [data-type='voice'] { --type: var(--green); }
+.bld [data-type='announcement'] { --type: var(--gold); }
+.bld [data-type='forum'] { --type: var(--blue); }
+.bld [data-type='stage'] { --type: var(--pink); }
+.bld-chan .bld-name { flex: 1 1 130px; }
+.bld-detail { flex: 1.3 1 140px; min-width: 0; }
+.input.bld-detail { color: var(--muted); }
+.bld-note { padding: 0 9px; font-size: calc(12rem / 14); color: var(--subtle); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bld-limit { position: relative; display: flex; align-items: center; }
+.bld-limit > svg { position: absolute; left: 9px; width: 14px; height: 14px; color: var(--subtle); pointer-events: none; }
+.bld-limit > .input { padding-left: 29px; color: var(--muted); }
+.bld-badges { display: flex; gap: 4px; flex-shrink: 0; }
+.bld-flags { display: flex; gap: 2px; flex-shrink: 0; }
+.bld-flag { --flag: var(--accent); display: inline-flex; align-items: center; justify-content: center; gap: 5px; height: 28px; min-width: 28px; padding: 0 7px; border-radius: var(--radius-xs); border: 1px solid transparent; background: transparent; color: var(--subtle); font-size: calc(12rem / 14); font-weight: 600; white-space: nowrap; cursor: pointer; opacity: 0.7; transition: opacity 0.12s ease, background 0.12s ease, color 0.12s ease; }
+.bld-flag svg { width: 14px; height: 14px; flex-shrink: 0; }
+.bld-flag:hover { opacity: 1; background: var(--hover); color: var(--text); }
+.bld-flag.on { opacity: 1; color: var(--flag); background: color-mix(in srgb, var(--flag) 14%, transparent); border-color: color-mix(in srgb, var(--flag) 35%, transparent); }
+.bld-flag[data-tone='pink'] { --flag: var(--pink); }
+.bld-flag[data-tone='gold'] { --flag: var(--gold); }
+.bld-flag-gap { width: 28px; flex-shrink: 0; }
+.bld-chan .bld-more, .bld-chan .bld-del { width: 28px; height: 28px; }
+
+/* Add a channel: text by default, or another type from the icons. */
+.bld-add-chan { display: flex; align-items: center; gap: 2px; padding: 2px 0 0 24px; border-radius: var(--radius-xs); }
+.bld-add-main { display: inline-flex; align-items: center; gap: 6px; height: 30px; padding: 0 10px; border: 0; border-radius: var(--radius-xs); background: transparent; color: var(--subtle); font-size: calc(12.5rem / 14); font-weight: 600; cursor: pointer; }
+.bld-add-main svg { width: 14px; height: 14px; }
+.bld-add-main:hover { background: var(--hover); color: var(--text); }
+.bld-add-types { display: inline-flex; margin-left: 2px; padding-left: 6px; border-left: 1px solid var(--border); }
+.bld-add-types .icon-btn { width: 28px; height: 28px; }
+.bld-add-types .icon-btn svg { width: 14px; height: 14px; }
+.bld-add-types .icon-btn:hover { color: var(--type); background: color-mix(in srgb, var(--type) 14%, transparent); }
+
+/* Narrow: the topic goes under the name, and the flags lose their words. */
+@container bldchan (max-width: 560px) {
+  .bld-chan { flex-wrap: wrap; row-gap: 2px; }
+  .bld-chan > .bld-detail { order: 5; flex: 1 1 calc(100% - 60px); margin-left: 60px; }
+  .bld-chan .bld-flag > span { display: none; }
+  .bld-cat-head .bld-flag > span { display: none; }
+}
+
+/* ---------- Step 3: review and build ---------- */
+.bld-review { display: grid; grid-template-columns: minmax(0, 1fr); gap: 16px; align-items: start; }
+.bld-review-main { display: flex; flex-direction: column; gap: 16px; min-width: 0; }
+@container bld (min-width: 860px) {
+  .bld-review { grid-template-columns: minmax(0, 1fr) minmax(260px, 320px); }
+  .bld-aside { position: sticky; top: 16px; }
+}
+
+.bld-sum-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 12px; }
+.bld-sum { --tone: var(--accent); display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 14px 16px 16px; border-radius: var(--radius); border: 1px solid var(--border); background: var(--surface); }
+.bld-sum.wide { grid-column: span 2; }
+.bld-sum-top { display: flex; align-items: center; gap: 9px; font-size: calc(13rem / 14); font-weight: 600; color: var(--muted); }
+.bld-sum-top .bld-card-icon { width: 28px; height: 28px; }
+.bld-sum-top .bld-card-icon svg { width: 15px; height: 15px; }
+.bld-sum-value { margin-top: 8px; font-family: var(--font-display); font-size: calc(38rem / 14); font-weight: 700; line-height: 1; letter-spacing: -0.04em; font-variant-numeric: tabular-nums; }
+.bld-sum-sub { display: flex; flex-wrap: wrap; gap: 4px 12px; min-width: 0; margin-top: 6px; font-size: calc(12.5rem / 14); color: var(--subtle); }
+.bld-sum-sub .bld-tpl-dots { flex-wrap: wrap; }
+.bld-sum-names { overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+.bld-type-count { --type: var(--muted); display: inline-flex; align-items: center; gap: 5px; color: var(--muted); white-space: nowrap; }
+.bld-type-count svg { width: 13px; height: 13px; color: var(--type); }
+@container bld (max-width: 700px) { .bld-sum-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+@container bld (max-width: 460px) { .bld-sum-grid { grid-template-columns: minmax(0, 1fr); } .bld-sum.wide { grid-column: auto; } }
+.bld-facts { display: flex; flex-wrap: wrap; gap: 8px; }
+.bld-facts .chip svg { color: var(--subtle); }
+
+.bld-rename { display: flex; align-items: center; flex-wrap: wrap; gap: 10px 14px; }
+.bld-rename .input { flex: 1 1 220px; max-width: 380px; }
+.bld-options { display: flex; flex-direction: column; gap: 14px; }
+.bld-option { display: flex; flex-direction: column; gap: 4px; }
+.bld-option > .switch { font-weight: 600; align-self: flex-start; }
+.bld-option > .bld-hint { padding-left: 46px; }
+.bld-danger { transition: border-color 0.15s ease; }
+.bld-danger.on { border-color: var(--accent-2-line); }
+.bld-danger .callout .btn { align-self: center; flex-shrink: 0; }
+
+.bld-checks { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 9px; }
+.bld-check-item { display: flex; align-items: flex-start; gap: 10px; font-size: calc(13.5rem / 14); color: var(--muted); }
+.bld-check-item svg { width: 16px; height: 16px; flex-shrink: 0; margin-top: 2px; }
+.bld-check-item.warn { color: var(--text); }
+.bld-check-item.warn svg { color: var(--gold); }
+.bld-check-item.info svg { color: var(--accent-mid); }
+.bld-check-item.ok svg { color: var(--green); }
+
+/* The Discord preview: Discord's channel sidebar and role list, in Discord's dark theme. */
+.bld-aside { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.bld-aside-head { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 10px; }
+.bld-aside-head > span { font-size: calc(12rem / 14); color: var(--subtle); }
+.bld-dc { overflow: hidden; border-radius: var(--radius); border: 1px solid rgba(255, 255, 255, 0.06); background: #2b2d31; color: #949ba4; font-size: calc(13.5rem / 14); }
+.bld-dc-head { display: flex; align-items: center; gap: 8px; height: 48px; padding: 0 16px; border-bottom: 1px solid #1f2023; color: #f2f3f5; font-weight: 600; font-size: calc(14.5rem / 14); box-shadow: 0 1px 0 rgba(4, 4, 5, 0.2); }
+.bld-dc-head > svg { width: 16px; height: 16px; flex-shrink: 0; margin-left: auto; }
+.bld-dc-list { max-height: max(300px, calc(100vh - 380px)); overflow-y: auto; padding: 4px 8px 12px; }
+.bld-dc-cat { display: flex; align-items: center; gap: 3px; padding: 16px 4px 4px 0; font-size: calc(11.5rem / 14); font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; color: #949ba4; }
+.bld-dc-cat > svg { width: 12px; height: 12px; flex-shrink: 0; }
+.bld-dc-chan { display: flex; align-items: center; gap: 6px; height: 32px; padding: 0 8px; border-radius: 4px; color: #949ba4; font-weight: 500; }
+.bld-dc-chan > svg { width: 18px; height: 18px; flex-shrink: 0; color: #80848e; }
+.bld-dc-chan:hover { background: #35373c; color: #dbdee1; }
+.bld-dc-chan.welcome { background: #404249; color: #f2f3f5; }
+.bld-dc svg.bld-dc-lock { width: 12px; height: 12px; margin-left: auto; color: #80848e; }
+.bld-dc-cat svg.bld-dc-lock { margin-left: 4px; }
+.bld-dc-note { padding: 8px 8px 0; font-size: calc(12rem / 14); color: #80848e; }
+.bld-dc-roles { display: flex; flex-direction: column; gap: 5px; max-height: 220px; overflow-y: auto; padding: 12px 16px 14px; border-top: 1px solid #1f2023; }
+.bld-dc-label { margin-bottom: 3px; font-size: calc(11.5rem / 14); font-weight: 600; letter-spacing: 0.02em; text-transform: uppercase; }
+.bld-dc-role { display: flex; align-items: center; gap: 8px; min-width: 0; font-weight: 500; }
+.bld-dc .bld-dot { box-shadow: none; }
+
+/* The build's progress, then its result. */
+.bld-run { display: flex; flex-direction: column; gap: 14px; padding: 20px; }
+.bld-run-top { display: flex; align-items: center; gap: 14px; min-width: 0; }
+.bld-run-icon { width: 46px; height: 46px; flex-shrink: 0; display: grid; place-items: center; border-radius: calc(11px * var(--round) + 4px); background: var(--accent-soft); color: var(--accent-text); }
+.bld-run-icon svg { width: 22px; height: 22px; }
+.bld-run.running .bld-run-icon svg { animation: bld-tap 0.9s var(--ease) infinite; transform-origin: 30% 70%; }
+@keyframes bld-tap { 50% { transform: rotate(-16deg); } }
+.bld-run.done .bld-run-icon { background: var(--green-soft); color: var(--green); }
+.bld-run.partial .bld-run-icon { background: var(--gold-soft); color: var(--gold); }
+.bld-run.error .bld-run-icon { background: var(--accent-2-soft); color: var(--accent-2-text); }
+.bld-run-text { flex: 1; min-width: 0; }
+.bld-run-text h3 { font-family: var(--font-display); font-size: calc(20rem / 14); font-weight: 600; letter-spacing: -0.015em; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.bld-run-status { margin-top: 3px; font-size: calc(13rem / 14); color: var(--muted); overflow-wrap: anywhere; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.bld-run-pct { font-size: calc(40rem / 14); font-weight: 700; line-height: 1; flex-shrink: 0; }
+.bld-run .progress { height: 10px; }
+.bld-run.done .progress > div { background: var(--green); }
+.bld-run.partial .progress > div { background: var(--gold); }
+.bld-run.error .progress > div { background: var(--accent-2); }
+.bld-run-stats { display: flex; flex-wrap: wrap; gap: 6px 20px; font-size: calc(13rem / 14); color: var(--muted); }
+.bld-run-stats b { color: var(--text); font-size: calc(15rem / 14); }
+.bld-log { height: 280px; overflow-y: auto; padding: 10px 12px; border-radius: var(--radius-sm); border: 1px solid var(--border); background: var(--bg-2); font-family: var(--font-mono); font-size: calc(12rem / 14); line-height: 1.7; }
+.bld-log-line { color: var(--muted); overflow-wrap: anywhere; }
+.bld-log-line.ok::before { content: '✓ '; color: var(--green); }
+.bld-log-line.error { color: var(--accent-2-text); }
+.bld-log-line.error::before { content: '✗ '; }
+.bld-log-line.info { color: var(--accent-text); font-weight: 600; }
+.bld-run-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+
+/* Dialogs: the build's confirmation, the save form. */
+.bld-confirm { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 8px; }
+.bld-confirm li { display: flex; align-items: flex-start; gap: 10px; font-size: calc(13.5rem / 14); }
+.bld-confirm li svg { width: 16px; height: 16px; flex-shrink: 0; margin-top: 2px; color: var(--subtle); }
+.bld-confirm li.danger { color: var(--accent-2-text); }
+.bld-confirm li.danger svg { color: var(--accent-2); }
+.bld-save-row { display: flex; align-items: flex-end; gap: 10px; }
+.bld-emoji-input { width: 70px; text-align: center; font-size: calc(18rem / 14); }

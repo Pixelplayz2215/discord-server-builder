@@ -36,9 +36,17 @@ const ServerLogs = {
   card(ctx) {
     const { srv } = ctx;
     if (!srv.logs && !srv.logsLoading && !srv.logsError) ServerLogs.load(ctx);
-    const head = h('div', { class: 'card-head' }, icon('list'), h('h3', null, 'Server logs'), srv.logs?.config.enabled ? h('span', { class: 'badge teal' }, 'On') : h('span', { class: 'badge' }, 'Off'));
-    if (srv.logsError) return h('div', { class: 'card' }, head, h('div', { class: 'callout warn' }, icon('alert'), h('div', null, srv.logsError)));
-    if (!srv.logs) return h('div', { class: 'card' }, head, h('div', { class: 'skeleton' }));
+    const on = !!srv.logs?.config.enabled;
+    const head = (control) =>
+      h(
+        'div',
+        { class: 'srv-tile-top' },
+        iconTile('list', on ? 'ok' : 'mid'),
+        h('div', { class: 'grow' }, h('h3', null, 'Server logs'), h('p', { class: 'srv-table-sub' }, 'The bot posts what happens here to a log channel.')),
+        control,
+      );
+    if (srv.logsError) return h('section', { class: 'card srv-logs' }, head(null), h('div', { class: 'callout warn' }, icon('alert'), h('div', null, srv.logsError)));
+    if (!srv.logs) return h('section', { class: 'card srv-logs' }, head(null), h('div', { class: 'skeleton', style: { height: '120px' } }));
 
     const { config, intents, connection, lastError } = srv.logs;
     const textChannels = srv.channels.filter((c) => c.type === 0).sort((a, b) => a.position - b.position);
@@ -68,21 +76,26 @@ const ServerLogs = {
 
     const live = { online: 'Connected', invisible: 'Connected (bot shown as offline)', connecting: 'Connecting…', error: connection.detail || 'Connection problem', offline: 'Not connected' }[connection.state] || connection.state;
 
+    const ok = ['online', 'invisible'].includes(connection.state);
     return h(
-      'div',
-      { class: 'card', style: { marginBottom: '18px' } },
-      head,
+      'section',
+      { class: `card srv-logs ${config.enabled ? 'on' : 'off'}` },
+      head(switchEl(config.enabled, (v) => ServerLogs.save(ctx, { enabled: v }), 'Log this server')),
       h(
         'div',
         { class: 'stack' },
-        h('p', { class: 'muted', style: { fontSize: 'calc(13rem / 14)' } }, 'The bot posts what happens in this server to a log channel while this app is running. With the close button set to keep the app in the tray, it logs around the clock.'),
-        switchEl(config.enabled, (v) => ServerLogs.save(ctx, { enabled: v }), 'Log this server'),
-        h('div', { class: 'row wrap' }, h('div', { style: { width: '260px' } }, channelPick), createBtn, testBtn),
+        h('p', { class: 'srv-note' }, 'Runs while this app is running. With the close button set to keep the app in the tray, it logs around the clock.'),
+        h('div', { class: 'field' }, h('label', null, 'Log channel'), h('div', { class: 'srv-inline-form' }, h('div', { class: 'grow', style: { minWidth: '180px', maxWidth: '320px' } }, channelPick), createBtn, testBtn)),
         h(
           'div',
-          { class: 'grid cols-2', style: { gap: '10px' } },
+          { class: 'srv-toggle-grid' },
           LOG_EVENTS.map(([key, label, hint]) =>
-            h('div', null, switchEl(config.events[key], (v) => ServerLogs.save(ctx, { events: { [key]: v } }), label), hint ? h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)', marginLeft: '48px' } }, hint) : null),
+            h(
+              'div',
+              { class: `srv-toggle-tile ${config.events[key] ? 'on' : ''}` },
+              h('div', { class: 'grow' }, h('b', null, label), hint ? h('small', null, hint) : null),
+              switchEl(config.events[key], (v) => ServerLogs.save(ctx, { events: { [key]: v } })),
+            ),
           ),
         ),
         missing.length
@@ -100,7 +113,12 @@ const ServerLogs = {
             )
           : null,
         config.enabled
-          ? h('div', { class: 'stat-line' }, h('span', { class: `badge ${['online', 'invisible'].includes(connection.state) ? 'teal' : 'coral'}` }, live), lastError ? h('span', { class: 'badge coral', title: lastError }, `Last post failed: ${lastError}`) : null)
+          ? h(
+              'div',
+              { class: 'stat-line srv-logs-status' },
+              h('span', { class: `badge ${ok ? 'ok' : 'coral'}` }, h('span', { class: `status-dot ${ok ? 'online' : connection.state === 'connecting' ? 'connecting' : 'error'}` }), live),
+              lastError ? h('span', { class: 'badge coral', title: lastError }, icon('alert'), `Last post failed: ${lastError}`) : null,
+            )
           : null,
       ),
     );

@@ -301,6 +301,8 @@ function createPortal({ config, rest, auth, guard, interactions, always = null, 
         if (url.pathname === '/always/reload') {
           const ids = Array.isArray(body.guildIds) ? body.guildIds.map(String).filter((id) => /^\d{15,21}$/.test(id)) : null;
           await bot.always.reload(ids?.length ? ids : null);
+          // Saved now, so the app reads the latest XP when it takes 24/7 back.
+          await bot.always.flush?.();
         }
         return sendJson(res, 200, bot.always.status());
       } catch (err) {

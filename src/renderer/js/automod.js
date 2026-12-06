@@ -32,57 +32,70 @@ const AutoModTab = {
     const rules = srv.automod || [];
     const count = (type) => rules.filter((r) => r.trigger_type === type).length;
 
-    const addButtons = [1, 4, 3, 5].map((type) => {
+    // A tile for each kind of rule Discord offers: what it does, and how many of it are in use.
+    const addTiles = [1, 4, 3, 5].map((type) => {
       const t = AUTOMOD_TYPES[type];
-      const full = count(type) >= t.limit;
+      const used = count(type);
+      const full = used >= t.limit;
       return h(
         'button',
-        { class: 'btn sm', disabled: !srv.automod || full, title: full ? `Discord allows ${t.limit === 1 ? 'one rule' : `${t.limit} rules`} of this kind` : t.about, onclick: () => AutoModTab.edit(ctx, type) },
-        icon('plus'),
-        t.name,
+        { class: `srv-am-type ${full ? 'full' : ''}`, disabled: !srv.automod || full, title: full ? `Discord allows ${t.limit === 1 ? 'one rule' : `${t.limit} rules`} of this kind` : `Add a ${t.name} rule`, onclick: () => AutoModTab.edit(ctx, type) },
+        h('span', { class: 'srv-am-top' }, iconTile(t.icon, full ? 'ok' : ''), t.limit > 1 && srv.automod ? h('span', { class: 'srv-am-used num' }, `${used}/${t.limit}`) : null),
+        h('b', null, t.name),
+        h('span', { class: 'srv-am-about' }, t.about),
+        h('span', { class: 'srv-am-foot' }, icon(full ? 'check' : 'plus'), full ? 'Added' : 'Add rule'),
       );
     });
 
     el.append(
       h(
         'div',
-        { class: 'toolbar' },
-        h('p', { class: 'muted grow', style: { maxWidth: '640px' } }, "Discord enforces these rules itself, around the clock, even when this app and your bot are offline. Matching messages are blocked before anyone sees them."),
-        h('button', { class: 'btn sm', onclick: () => { srv.automod = null; AutoModTab.load(ctx); ctx.rerender(); } }, icon('refresh'), 'Reload'),
+        { class: 'srv-intro' },
+        iconTile('shield', 'mid'),
+        h('p', null, h('b', null, 'Runs even when you are offline. '), 'Discord enforces these rules itself, around the clock, even when this app and your bot are off. Matching messages are blocked before anyone sees them.'),
+        h('button', { class: 'btn sm ghost', title: 'Load the rules again', onclick: () => { srv.automod = null; AutoModTab.load(ctx); ctx.rerender(); } }, icon('refresh'), 'Reload'),
       ),
-      h('div', { class: 'row wrap', style: { marginBottom: '16px' } }, h('span', { class: 'label' }, 'Add a rule'), addButtons),
+      h('div', { class: 'srv-section-head' }, h('h2', null, 'Add a rule'), h('span', { class: 'subtle' }, 'Pick what to catch. You choose what happens next.')),
+      h('div', { class: 'srv-am-types' }, addTiles),
     );
 
+    const head = h('div', { class: 'srv-section-head' }, h('h2', null, 'Your rules'), srv.automod ? h('span', { class: 'subtle' }, `${rules.filter((r) => r.enabled).length} of ${rules.length} on`) : null);
     if (srv.automodError) {
-      el.append(h('div', { class: 'callout warn' }, icon('alert'), h('div', null, h('b', null, "Couldn't load AutoMod rules. "), srv.automodError)));
+      el.append(head, h('div', { class: 'callout warn' }, icon('alert'), h('div', null, h('b', null, "Couldn't load AutoMod rules. "), srv.automodError)));
       return;
     }
     if (!srv.automod) {
-      el.append(h('div', { class: 'loading-block' }, [1, 2].map(() => h('div', { class: 'skeleton' }))));
+      el.append(head, h('div', { class: 'srv-table' }, srvSkeleton(2)));
       return;
     }
     if (!rules.length) {
-      el.append(h('div', { class: 'card' }, h('div', { class: 'empty' }, icon('bot'), h('h3', null, 'No AutoMod rules yet'), h('p', null, 'Add one above. "Common bad words" and "Spam" are a good start for most servers.'))));
+      el.append(head, h('div', { class: 'srv-table' }, h('div', { class: 'empty' }, icon('bot'), h('h3', null, 'No AutoMod rules yet'), h('p', null, 'Add one above. "Common bad words" and "Spam" are a good start for most servers.'))));
       return;
     }
-    el.append(h('div', { class: 'grid cols-2' }, rules.map((rule) => AutoModTab.ruleCard(ctx, rule))));
+    el.append(head, h('div', { class: 'srv-table srv-rules' }, rules.map((rule) => AutoModTab.ruleCard(ctx, rule))));
   },
 
+  // One rule as a row: what it catches, what it does, on or off.
   ruleCard(ctx, rule) {
     const t = AUTOMOD_TYPES[rule.trigger_type] || { name: 'Rule', icon: 'shield' };
     const toggle = switchEl(rule.enabled, (enabled) => AutoModTab.toggle(ctx, rule, enabled), rule.enabled ? 'On' : 'Off');
     return h(
       'div',
-      { class: 'card rule-card' },
-      h('div', { class: 'card-head' }, icon(t.icon), h('h3', { class: 'ellipsis' }, rule.name), toggle),
-      h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, t.name),
-      h('div', { class: 'rule-meta' }, AutoModTab.summary(ctx, rule).map((text) => h('span', { class: 'chip' }, h('span', null, text)))),
+      { class: `srv-rule ${rule.enabled ? '' : 'off'}` },
+      iconTile(t.icon, rule.enabled ? '' : 'mid'),
       h(
         'div',
-        { class: 'row', style: { marginTop: '12px' } },
-        t.editable === false ? h('span', { class: 'subtle grow', style: { fontSize: 'calc(12rem / 14)' } }, 'Edit this one in Discord (Server Settings → AutoMod).') : h('button', { class: 'btn sm', onclick: () => AutoModTab.edit(ctx, rule.trigger_type, rule) }, icon('edit'), 'Edit'),
-        h('div', { class: 'grow' }),
-        h('button', { class: 'btn sm danger', onclick: () => AutoModTab.remove(ctx, rule) }, icon('trash'), 'Delete'),
+        { class: 'srv-rule-main' },
+        h('div', { class: 'srv-rule-name' }, h('b', { class: 'ellipsis', title: rule.name }, rule.name), h('span', null, t.name)),
+        h('div', { class: 'srv-tags' }, AutoModTab.summary(ctx, rule).map((text) => h('span', { class: 'srv-tag' }, text))),
+        t.editable === false ? h('div', { class: 'srv-note', style: { marginTop: '6px' } }, 'Edit this one in Discord (Server Settings → AutoMod).') : null,
+      ),
+      h(
+        'div',
+        { class: 'srv-rule-actions' },
+        toggle,
+        t.editable === false ? null : h('button', { class: 'icon-btn', title: 'Edit rule', onclick: () => AutoModTab.edit(ctx, rule.trigger_type, rule) }, icon('edit')),
+        h('button', { class: 'icon-btn danger', title: 'Delete rule', onclick: () => AutoModTab.remove(ctx, rule) }, icon('trash')),
       ),
     );
   },
@@ -195,15 +208,21 @@ const AutoModTab = {
       5: () => [field('Most mentions allowed in one message', mentionLimit, 'Messages with more unique user and role mentions than this are blocked (1 to 50).'), switchEl(raidProtection, (v) => (raidProtection = v), 'Raid protection: also catch mention raids across several messages')],
     };
 
+    const group = (title, ...children) => h('div', { class: 'ticket-section' }, h('div', { class: 'ticket-section-title' }, title), children);
     const body = [
       field('Rule name', name),
-      ...triggerFields[type](),
-      h('div', { class: 'label', style: { marginTop: '6px' } }, 'When it matches'),
-      h('div', { class: 'stack', style: { gap: '10px' } }, switchEl(block, (v) => (block = v), 'Block the message'), blockMessage),
-      h('div', { class: 'stack', style: { gap: '10px' } }, switchEl(alert, (v) => (alert = v), 'Post an alert in a channel'), alertChannel),
-      t.timeout ? h('div', { class: 'stack', style: { gap: '10px' } }, switchEl(timeout, (v) => (timeout = v), 'Time out the sender'), timeoutLength) : null,
-      field('Roles it ignores', AutoModTab.picker(roleItems, exemptRoles), 'Click to toggle. Members with these roles are never stopped.'),
-      field('Channels it ignores', AutoModTab.picker(channelItems, exemptChannels)),
+      group('What it catches', ...triggerFields[type]()),
+      group(
+        'When it matches',
+        h('div', { class: 'stack', style: { gap: '10px' } }, switchEl(block, (v) => (block = v), 'Block the message'), blockMessage),
+        h('div', { class: 'stack', style: { gap: '10px' } }, switchEl(alert, (v) => (alert = v), 'Post an alert in a channel'), alertChannel),
+        t.timeout ? h('div', { class: 'stack', style: { gap: '10px' } }, switchEl(timeout, (v) => (timeout = v), 'Time out the sender'), timeoutLength) : null,
+      ),
+      group(
+        'Exceptions',
+        field('Roles it ignores', AutoModTab.picker(roleItems, exemptRoles), 'Click to toggle. Members with these roles are never stopped.'),
+        field('Channels it ignores', AutoModTab.picker(channelItems, exemptChannels)),
+      ),
       switchEl(enabled, (v) => (enabled = v), 'Rule is on'),
     ];
 

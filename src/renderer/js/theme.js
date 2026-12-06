@@ -2,6 +2,7 @@
 // Loaded in <head> so the first paint already uses the saved look.
 
 const FONT_STACKS = {
+  inter: "'Inter', 'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif",
   poppins: "'Poppins', system-ui, -apple-system, 'Segoe UI', sans-serif",
   system: "'Segoe UI Variable Text', 'Segoe UI', system-ui, sans-serif",
   mono: "'Cascadia Code', Consolas, ui-monospace, 'Courier New', monospace",
@@ -31,8 +32,11 @@ function luminance(hex) {
     .map((c) => (c <= 0.03928 ? c / 12.92 : ((c + 0.055) / 1.055) ** 2.4));
   return 0.2126 * r + 0.7152 * g + 0.0722 * b;
 }
-// Dark text on light accents, white text otherwise.
-const readableOn = (hex) => (luminance(hex) > 0.4 ? '#0b0b14' : '#ffffff');
+// Whichever of near-black or white reads better on a colour (the higher contrast ratio).
+const readableOn = (hex) => {
+  const l = luminance(hex);
+  return (l + 0.05) / 0.0603 > 1.05 / (l + 0.05) ? '#0b0b14' : '#ffffff';
+};
 
 const Theme = {
   settings: Appearance.normalize(null),
@@ -54,6 +58,9 @@ const Theme = {
     root.style.setProperty('--round', String(s.roundness / 16));
     root.style.setProperty('--zoom', String(s.scale));
     root.style.setProperty('--font-body', FONT_STACKS[s.font]);
+    // Headings and big numbers: Space Grotesk with Inter, otherwise the chosen font itself.
+    if (s.font === 'inter') root.style.removeProperty('--font-display');
+    else root.style.setProperty('--font-display', FONT_STACKS[s.font]);
     root.style.colorScheme = pal.scheme;
     root.dataset.effects = s.effects ? 'on' : 'off';
     root.dataset.pixel = s.pixelLabels ? 'on' : 'off';

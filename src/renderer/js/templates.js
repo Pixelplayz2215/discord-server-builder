@@ -1,5 +1,7 @@
 // Built-in server layouts. Role `perms` presets: admin, manager, moderator, member, none, custom.
 // Channel types: text, voice, announcement, forum, stage. `private` lists role keys that can see it.
+// `tone` is the colour of the template's card in the builder (a css colour, usually a token); the
+// builder's normalize() drops it, so it never reaches a build, an export or a saved template.
 
 const STAFF = ['admin', 'mod'];
 
@@ -7,6 +9,7 @@ const BUILTIN_TEMPLATES = [
   {
     id: 'builtin-creator',
     builtin: true,
+    tone: 'var(--f-social)',
     icon: '🎬',
     name: 'Content Creator',
     description: 'YouTuber / streamer community with uploads feed, clips, game nights and a staff area.',
@@ -79,6 +82,7 @@ const BUILTIN_TEMPLATES = [
   {
     id: 'builtin-gaming',
     builtin: true,
+    tone: 'var(--f-levels)',
     icon: '🎮',
     name: 'Gaming Community',
     description: 'Classic gaming server: LFG, clips, per-game chats and squad voice rooms.',
@@ -143,6 +147,7 @@ const BUILTIN_TEMPLATES = [
   {
     id: 'builtin-study',
     builtin: true,
+    tone: 'var(--f-polls)',
     icon: '📚',
     name: 'Study Group',
     description: 'Subjects, homework help forum, focus voice rooms and resources.',
@@ -193,6 +198,7 @@ const BUILTIN_TEMPLATES = [
   {
     id: 'builtin-dev',
     builtin: true,
+    tone: 'var(--f-tickets)',
     icon: '💻',
     name: 'Dev Team',
     description: 'Engineering team workspace with code review forum, standups and a leads room.',
@@ -249,6 +255,7 @@ const BUILTIN_TEMPLATES = [
   {
     id: 'builtin-blank',
     builtin: true,
+    tone: 'var(--subtle)',
     icon: '✨',
     name: 'Blank',
     description: 'Start from scratch and design every role and channel yourself.',
@@ -267,12 +274,13 @@ const ROLE_PRESETS = [
   ['custom', 'Custom'],
 ];
 
+// The builder shows each type as an icon, so the names here are plain words.
 const CHANNEL_TYPE_OPTIONS = [
-  ['text', '# Text'],
-  ['voice', '🔊 Voice'],
-  ['announcement', '📢 Announcement'],
-  ['forum', '💬 Forum'],
-  ['stage', '🎙️ Stage'],
+  ['text', 'Text'],
+  ['voice', 'Voice'],
+  ['announcement', 'Announcement'],
+  ['forum', 'Forum'],
+  ['stage', 'Stage'],
 ];
 
 const cloneTemplate = (t) => JSON.parse(JSON.stringify(t));

@@ -1,16 +1,27 @@
-// Server page: header, tabs and the Overview / Members / Moderation / Channels / Logs tabs.
-// The Raid, AutoMod and Backups tabs live in raid.js, automod.js and backups.js.
+// A server's pages (v2): the page header, and the Roles & info / Members / Moderation / Channels / Logs
+// tabs. The Raid, AutoMod and Backups tabs live in raid.js, automod.js and backups.js; the sidebar
+// (SERVER_NAV in js/app.js) is the tab bar. Styles: css/pages/server.css (classes start with srv-).
 
-// The tab bar: [id, label, icon, the tabs inside]. A group of more than one shows a switcher for them,
-// so related tools share one tab and the bar fits without scrolling. view.tab is always the inner tab.
+// The sections: [id, label, icon, the tabs inside]. A section of more than one shows a segmented
+// switcher under the page header. view.tab is always the inner tab.
 const SERVER_TAB_GROUPS = [
-  ['overview', 'Overview', 'server', ['overview']],
+  ['overview', 'Roles & info', 'server', ['overview']],
   ['members', 'Members', 'users', ['members']],
   ['safety', 'Safety', 'shield', ['moderation', 'raid', 'automod']],
   ['channels', 'Channels', 'hash', ['channels']],
-  ['build', 'Build', 'hammer', ['builder', 'backups']],
+  ['build', 'Build & backups', 'hammer', ['builder', 'backups']],
   ['audit', 'Logs', 'list', ['audit']],
 ];
+// One line under each section's title: what it is for.
+const SECTION_ABOUT = {
+  overview: "The server's details, what the bot is allowed to do here, and every role.",
+  members: 'Find anyone, see their roles and history, and moderate one or many at once.',
+  safety: "Bans and kicks, raid tools and Discord's own AutoMod.",
+  channels: 'Every channel by category: lock, slowmode, permissions, messages.',
+  build: 'Lay out roles and channels from a template, and keep backups of the server.',
+  audit: "What the bot posts to your log channel, and Discord's own record of changes.",
+};
+const SECTION_ABOUT_MOD = { safety: 'Bans and kicks, quick actions by user ID, and raid tools.' };
 const SUB_TABS = { moderation: ['Moderation', 'shield'], raid: ['Raid tools', 'siren'], automod: ['AutoMod', 'bot'], builder: ['Builder', 'hammer'], backups: ['Backups', 'archive'] };
 // Tabs that need the bot token itself; moderators signed in through a portal don't see them.
 const OWNER_TABS = new Set(['builder', 'automod', 'backups']);
@@ -60,9 +71,15 @@ const ServerPage = {
     const { srv } = ctx;
     if (!srv.guild && !srv.loading && !srv.error) ServerPage.loadCore(bot.id, ctx.guildId);
     const summary = view.guilds?.find((g) => g.id === ctx.guildId) || { id: ctx.guildId, name: 'Server' };
-    const content = h('div', { class: 'content', id: 'tab-content' });
+    // v2: the server's dashboard (js/dashboard.js) is its first page.
+    if (view.tab === 'dashboard') return DashboardPage.render(ctx, summary);
+    const content = h('div', { class: 'content srv-body', id: 'tab-content' });
     ServerPage.fillTab(ctx, content);
-    return h('div', null, ServerPage.hero(ctx, summary), content);
+    return h('div', { class: 'srv-page' }, ServerPage.hero(ctx, summary), content);
+  },
+
+  tabs() {
+    return { overview: OverviewTab, members: MembersTab, moderation: ModerationTab, raid: RaidTab, automod: AutoModTab, channels: ChannelsTab, builder: Builder, backups: BackupsTab, audit: AuditTab };
   },
 
   async loadCore(botId, guildId) {
@@ -96,94 +113,99 @@ const ServerPage = {
 
   fillTab(ctx, el) {
     const { srv, view } = ctx;
+    if (ctx.mod && OWNER_TABS.has(view.tab)) view.tab = 'overview';
+    // A section with several pages remembers the one used last (the sidebar opens that one).
+    const [groupId, , , groupTabs] = tabGroupOf(view.tab);
+    if (shownTabs(ctx, groupTabs).length > 1) (view.lastTab ||= {})[groupId] = view.tab;
+    // A side panel slides in again when you come back to its page.
+    if (srv.shownTab !== view.tab) {
+      srv.shownTab = view.tab;
+      srv.panelKey = null;
+    }
     if (srv.error) {
       el.append(
         h(
           'div',
-          { class: 'callout warn' },
-          icon('alert'),
-          h('div', { class: 'grow' }, h('b', null, 'Could not load this server. '), srv.error),
-          h('button', { class: 'btn sm', onclick: () => { srv.error = null; ServerPage.loadCore(ctx.botId, ctx.guildId); App.renderMain(); } }, 'Retry'),
+          { class: 'srv-state' },
+          h('span', { class: 'srv-icon-tile danger' }, icon('alert')),
+          h('div', { class: 'grow' }, h('b', null, 'Could not load this server'), h('p', null, srv.error)),
+          h('button', { class: 'btn', onclick: () => { srv.error = null; ServerPage.loadCore(ctx.botId, ctx.guildId); App.renderMain(); } }, icon('refresh'), 'Try again'),
         ),
       );
       return;
     }
     if (!srv.guild) {
-      el.append(h('div', { class: 'loading-block' }, [1, 2, 3, 4].map(() => h('div', { class: 'skeleton' }))));
+      el.append(srvSkeleton(5));
       return;
     }
-    const tabs = { overview: OverviewTab, members: MembersTab, moderation: ModerationTab, raid: RaidTab, automod: AutoModTab, channels: ChannelsTab, builder: Builder, backups: BackupsTab, audit: AuditTab };
-    if (ctx.mod && OWNER_TABS.has(view.tab)) view.tab = 'overview';
-    // Inside a group: a switcher between its tabs, and the group remembers the one used last.
-    const [groupId, , , groupTabs] = tabGroupOf(view.tab);
-    const inGroup = shownTabs(ctx, groupTabs);
-    if (inGroup.length > 1) {
-      (view.lastTab ||= {})[groupId] = view.tab;
-      el.append(
-        h(
-          'div',
-          { class: 'seg sub-tabs' },
-          inGroup.map((t) => h('button', { type: 'button', class: `seg-btn ${t === view.tab ? 'active' : ''}`, onclick: () => { view.tab = t; App.renderMain(); } }, icon(SUB_TABS[t][1]), SUB_TABS[t][0])),
-        ),
-      );
-    }
-    (tabs[view.tab] || OverviewTab).render(ctx, el);
+    (ServerPage.tabs()[view.tab] || OverviewTab).render(ctx, el);
   },
 
+  // The v2 page header: the section's title with the server as context, its key facts, the
+  // section's main actions, and (in a section with several pages) a switcher between them.
   hero(ctx, summary) {
     const { srv, view } = ctx;
     const g = srv.guild || summary;
     const bits = srv.guild ? ServerPage.perms(ctx) : null;
-    const refresh = h('button', { class: 'btn sm', title: 'Reload server data' }, icon('refresh'), 'Refresh');
+    const [groupId, groupLabel, groupIcon, groupTabs] = tabGroupOf(view.tab);
+    const nav = typeof SERVER_NAV !== 'undefined' ? SERVER_NAV.find(([id]) => id === groupId) : null;
+    const refresh = h('button', { class: 'btn sm ghost', title: 'Load the server again from Discord' }, icon('refresh'), 'Refresh');
     refresh.addEventListener('click', () => {
       for (const key of ['members', 'membersError', 'bans', 'bansError', 'kicks', 'kicksError', 'audit', 'auditError', 'owner']) delete srv[key];
       srv.guild = null;
       ServerPage.loadCore(ctx.botId, ctx.guildId);
       App.renderMain();
     });
+    const tab = ServerPage.tabs()[view.tab];
+    const actions = srv.guild && tab?.headActions ? tab.headActions(ctx) : [];
+
+    const fact = (value, label, dot) => h('span', { class: 'srv-fact' }, dot ? h('span', { class: `status-dot ${dot}` }) : null, h('b', { class: 'num' }, value), h('span', null, label));
+    const channels = srv.channels?.filter((c) => c.type !== 4).length;
+    const facts = [
+      fact(fmtNum(g.approximate_member_count), 'members'),
+      g.approximate_presence_count != null ? fact(fmtNum(g.approximate_presence_count), 'online', 'online') : null,
+      srv.channels ? fact(fmtNum(channels), channels === 1 ? 'channel' : 'channels') : null,
+      srv.roles ? fact(fmtNum(srv.roles.length - 1), srv.roles.length === 2 ? 'role' : 'roles') : null,
+      g.premium_tier ? h('span', { class: 'badge peri' }, icon('sparkle'), `Boost level ${g.premium_tier}`) : null,
+      g.features?.includes('COMMUNITY') ? h('span', { class: 'badge gold' }, 'Community') : null,
+      ctx.mod
+        ? h('span', { class: 'badge peri' }, icon('shield'), 'You moderate here')
+        : bits == null
+          ? null
+          : ServerPage.can(bits, PERM.ADMINISTRATOR)
+            ? h('span', { class: 'badge ok' }, icon('check'), 'Bot is Administrator')
+            : h('button', { class: 'badge coral srv-badge-btn', title: "Some tools won't work. Re-invite the bot with the link on its page.", onclick: () => App.openBot(ctx.botId) }, icon('alert'), 'Bot has limited permissions'),
+    ];
+
+    const inGroup = shownTabs(ctx, groupTabs);
+    const subnav =
+      inGroup.length > 1
+        ? h(
+            'div',
+            { class: 'seg srv-subnav', role: 'tablist', 'aria-label': nav?.[1] || groupLabel },
+            inGroup.map((t) =>
+              h('button', { type: 'button', role: 'tab', 'aria-selected': String(t === view.tab), class: `seg-btn ${t === view.tab ? 'active' : ''}`, onclick: () => { view.tab = t; App.renderMain(); } }, icon(SUB_TABS[t][1]), SUB_TABS[t][0]),
+            ),
+          )
+        : null;
+
     return h(
-      'div',
-      { class: 'server-hero' },
+      'header',
+      { class: 'srv-head' },
       h(
         'div',
-        { class: 'top' },
-        guildIcon(g, 64),
+        { class: 'srv-head-top' },
+        h('div', { class: 'page-icon' }, icon(nav?.[2] || groupIcon)),
         h(
           'div',
-          { class: 'grow' },
-          h('h2', { class: 'ellipsis' }, g.name),
-          h(
-            'div',
-            { class: 'meta' },
-            h('span', { class: 'badge' }, icon('users'), `${fmtNum(g.approximate_member_count)} members`),
-            g.approximate_presence_count != null ? h('span', { class: 'badge teal' }, `${fmtNum(g.approximate_presence_count)} online`) : null,
-            g.premium_tier ? h('span', { class: 'badge pixel peri' }, `Boost lvl ${g.premium_tier}`) : null,
-            g.features?.includes('COMMUNITY') ? h('span', { class: 'badge gold' }, 'Community') : null,
-            ctx.mod
-              ? h('span', { class: 'badge peri' }, icon('shield'), 'You are a moderator here')
-              : bits == null
-                ? null
-                : ServerPage.can(bits, PERM.ADMINISTRATOR)
-                  ? h('span', { class: 'badge teal' }, icon('shield'), 'Bot is Administrator')
-                  : h('span', { class: 'badge coral' }, icon('alert'), 'Bot has limited permissions'),
-          ),
+          { class: 'srv-head-text' },
+          h('div', { class: 'srv-crumb' }, guildIcon(g, 18), h('b', { class: 'ellipsis' }, g.name || 'Server'), ctx.mod ? h('span', { class: 'srv-crumb-note' }, '· moderator') : null),
+          h('h1', { class: 'ellipsis' }, nav?.[1] || groupLabel),
+          h('p', { class: 'srv-head-about' }, (ctx.mod && SECTION_ABOUT_MOD[groupId]) || SECTION_ABOUT[groupId] || ''),
         ),
-        refresh,
-        h('button', { class: 'btn sm', onclick: () => openExternal(`https://discord.com/channels/${ctx.guildId}`) }, icon('external'), 'Open in Discord'),
+        h('div', { class: 'srv-head-actions' }, refresh, h('button', { class: 'btn sm', onclick: () => openExternal(`https://discord.com/channels/${ctx.guildId}`) }, icon('external'), 'Open in Discord'), actions),
       ),
-      h(
-        'div',
-        { class: 'tabs' },
-        SERVER_TAB_GROUPS.map(([id, label, ic, tabs]) => {
-          const shown = shownTabs(ctx, tabs);
-          if (!shown.length) return null;
-          const open = () => {
-            view.tab = shown.includes(view.lastTab?.[id]) ? view.lastTab[id] : shown[0];
-            App.renderMain();
-          };
-          return h('button', { class: `tab ${shown.includes(view.tab) ? 'active' : ''}`, onclick: open }, icon(ic), label);
-        }),
-      ),
+      h('div', { class: 'srv-bar' }, h('div', { class: 'srv-facts' }, facts), subnav),
     );
   },
 
@@ -222,107 +244,159 @@ const roleChip = (role) => h('span', { class: 'chip', title: role.name }, h('spa
 // The Select / Done button that turns picking several at once on and off (picks: a Set while on).
 const pickToggle = (picks, title, toggle) => h('button', { class: `btn sm ${picks ? 'teal' : ''}`, title, onclick: toggle }, icon(picks ? 'check' : 'select'), picks ? 'Done' : 'Select');
 
+/* ---------- v2 building blocks for the server pages ---------- */
+// A checkbox for picking a row. Clicking it never opens the row.
+function pickBox(checked, onToggle, { disabled = false, title = 'Select', indeterminate = false } = {}) {
+  const input = h('input', { type: 'checkbox', checked, disabled, 'aria-label': title });
+  input.indeterminate = indeterminate;
+  input.addEventListener('change', () => onToggle(input.checked));
+  return h('label', { class: 'srv-check', title, onclick: (e) => e.stopPropagation() }, input);
+}
+
+// Rows that open something are focusable and open with Enter or Space too.
+const rowKeys = (e) => {
+  if ((e.key === 'Enter' || e.key === ' ') && e.target === e.currentTarget) {
+    e.preventDefault();
+    e.currentTarget.click();
+  }
+};
+
+// A coloured icon square (kind: '' accent, 'danger', 'ok', 'mid', 'gold').
+const iconTile = (name, kind = '') => h('span', { class: `srv-icon-tile ${kind}` }, icon(name));
+
+// A titled section of a side panel or card.
+const panelSec = (title, hint, ...children) => h('section', { class: 'srv-panel-sec' }, title ? h('div', { class: 'srv-sec-title' }, title) : null, hint ? h('p', { class: 'srv-sec-hint' }, hint) : null, children);
+
+// Loading rows in the shape of a list.
+const srvSkeleton = (rows = 4) => h('div', { class: 'srv-skel' }, Array.from({ length: rows }, () => h('div', { class: 'skeleton' })));
+
+// A side panel (or, in a narrow window, a slide-over) that keeps its scroll position when it is
+// drawn again, and only slides in when it opens for something new.
+function sidePanel(srv, key, label, ...children) {
+  const fresh = srv.panelKey !== key;
+  srv.panelKey = key;
+  if (fresh) srv.panelScroll = 0;
+  const panel = h('aside', { class: `srv-panel ${fresh ? 'enter' : ''}`, 'aria-label': label }, children);
+  panel.addEventListener('scroll', () => (srv.panelScroll = panel.scrollTop));
+  if (srv.panelScroll) requestAnimationFrame(() => (panel.scrollTop = srv.panelScroll));
+  return panel;
+}
+
+// The head of a side panel: a picture or icon, a title and a line under it, and a close button.
+const panelHead = (media, title, sub, close) =>
+  h(
+    'div',
+    { class: 'srv-panel-head' },
+    media,
+    h('div', { class: 'grow' }, h('h3', { class: 'ellipsis', title }, title), sub ? h('div', { class: 'srv-panel-sub' }, sub) : null),
+    close ? h('button', { class: 'icon-btn', title: 'Close', 'aria-label': 'Close', onclick: close }, icon('x')) : null,
+  );
+
 /* ======================= Overview ======================= */
 const OverviewTab = {
+  headActions(ctx) {
+    return ctx.mod ? [] : [h('button', { class: 'btn sm primary', onclick: () => OverviewTab.createRole(ctx) }, icon('plus'), 'New role')];
+  },
+
+  // A settings page: every role on the left; the server's details, permissions and settings on the right.
   render(ctx, el) {
+    el.append(
+      h(
+        'div',
+        { class: 'srv-cq' },
+        h(
+          'div',
+          { class: 'srv-layout' },
+          h('div', { class: 'srv-main' }, OverviewTab.rolesCard(ctx)),
+          h('div', { class: 'srv-side' }, OverviewTab.infoCard(ctx), OverviewTab.permsCard(ctx), ctx.mod ? null : OverviewTab.settingsCard(ctx)),
+        ),
+      ),
+    );
+  },
+
+  infoCard(ctx) {
     const { srv } = ctx;
     const g = srv.guild;
-    const bits = ServerPage.perms(ctx);
-    const nonCategory = srv.channels.filter((c) => c.type !== 4);
-
-    const ownerEl = h('dd', null, srv.owner ? `${displayName(srv.owner)} (@${srv.owner.username})` : g.owner_id);
+    const ownerEl = h('b', { class: 'ellipsis' }, srv.owner ? displayName(srv.owner) : g.owner_id);
+    const ownerSub = h('span', { class: 'ellipsis' }, srv.owner ? `@${srv.owner.username}` : 'Server owner');
     if (!srv.owner) {
       rest(ctx.botId, 'GET', `/users/${g.owner_id}`)
         .then((user) => {
           srv.owner = user;
-          ownerEl.textContent = `${displayName(user)} (@${user.username})`;
+          ownerEl.textContent = displayName(user);
+          ownerSub.textContent = `@${user.username}`;
         })
         .catch(() => {});
     }
-
-    const permRow = (label, perm) => {
-      const ok = ServerPage.can(bits, perm);
-      return h('div', { class: 'row', style: { padding: '4px 0' } }, h('span', { class: `badge ${ok ? 'teal' : 'coral'}` }, icon(ok ? 'check' : 'x')), h('span', null, label));
+    const created = snowflakeDate(g.id);
+    const tile = (label, value, sub) => h('div', { class: 'srv-mini' }, h('span', { class: 'srv-mini-label' }, label), h('b', { class: 'ellipsis' }, value), sub ? h('span', { class: 'srv-mini-sub ellipsis' }, sub) : null);
+    const features = (g.features || []).map((f) => f.replace(/_/g, ' ').toLowerCase());
+    const featureList = h('div', { class: 'srv-tags' });
+    const showFeatures = (all) => {
+      featureList.replaceChildren(
+        ...features.slice(0, all ? features.length : 8).map((f) => h('span', { class: 'srv-tag' }, f)),
+        !all && features.length > 8 ? h('button', { class: 'srv-tag more', onclick: () => showFeatures(true) }, `+${features.length - 8} more`) : null,
+      );
     };
-    const topRole = srv.roles.filter((r) => srv.botMember.roles.includes(r.id)).sort((a, b) => b.position - a.position)[0];
-
-    el.append(
+    showFeatures(false);
+    return h(
+      'section',
+      { class: 'card srv-info' },
+      h('div', { class: 'card-head' }, h('h3', null, 'About this server'), h('button', { class: 'btn sm ghost', title: g.id, onclick: () => copyText(g.id, 'Server ID copied') }, icon('copy'), 'Copy ID')),
+      g.description ? h('p', { class: 'srv-info-desc' }, g.description) : null,
       h(
         'div',
-        { class: 'stack', style: { gap: '18px' } },
-        h(
-          'div',
-          { class: 'grid cols-4' },
-          BotPage.stat(fmtNum(g.approximate_member_count), 'Members'),
-          BotPage.stat(fmtNum(g.approximate_presence_count), 'Online now'),
-          BotPage.stat(nonCategory.length, `Channels · ${srv.channels.length - nonCategory.length} categories`),
-          BotPage.stat(srv.roles.length - 1, 'Roles'),
-        ),
-        h(
-          'div',
-          { class: 'grid cols-2' },
-          h(
-            'div',
-            { class: 'card' },
-            h('div', { class: 'card-head' }, icon('info'), h('h3', null, 'Server info')),
-            h(
-              'dl',
-              { class: 'kv' },
-              h('dt', null, 'Server ID'),
-              h('dd', null, h('span', { class: 'mono', style: { cursor: 'pointer' }, title: 'Copy', onclick: () => copyText(g.id, 'Server ID copied') }, g.id)),
-              h('dt', null, 'Owner'),
-              ownerEl,
-              h('dt', null, 'Created'),
-              h('dd', null, `${fmtDate(snowflakeDate(g.id))} (${fmtRelative(snowflakeDate(g.id))})`),
-              h('dt', null, 'Verification'),
-              h('dd', null, VERIFICATION[g.verification_level] || '—'),
-              h('dt', null, 'Boosts'),
-              h('dd', null, `${g.premium_subscription_count || 0} boosts · level ${g.premium_tier || 0}`),
-              h('dt', null, 'Locale'),
-              h('dd', null, g.preferred_locale || '—'),
-              g.description ? [h('dt', null, 'Description'), h('dd', null, g.description)] : null,
-              h('dt', null, 'Features'),
-              h(
-                'dd',
-                null,
-                g.features?.length
-                  ? h('div', { class: 'row wrap', style: { gap: '4px' } }, g.features.slice(0, 10).map((f) => h('span', { class: 'badge' }, f.replace(/_/g, ' ').toLowerCase())))
-                  : 'None',
-              ),
-            ),
-          ),
-          h(
-            'div',
-            { class: 'card' },
-            h('div', { class: 'card-head' }, icon('shield'), h('h3', null, ctx.mod ? 'Your permissions' : 'Bot permissions')),
-            h(
-              'div',
-              { class: 'grid cols-2', style: { gap: '0 12px' } },
-              permRow('Administrator', PERM.ADMINISTRATOR),
-              permRow('Manage Server', PERM.MANAGE_GUILD),
-              permRow('Manage Roles', PERM.MANAGE_ROLES),
-              permRow('Manage Channels', PERM.MANAGE_CHANNELS),
-              permRow('Kick Members', PERM.KICK_MEMBERS),
-              permRow('Ban Members', PERM.BAN_MEMBERS),
-              permRow('Timeout Members', PERM.MODERATE_MEMBERS),
-              permRow('Manage Messages', PERM.MANAGE_MESSAGES),
-              permRow('Manage Nicknames', PERM.MANAGE_NICKNAMES),
-              permRow('View Audit Log', PERM.VIEW_AUDIT_LOG),
-            ),
-            h(
-              'p',
-              { class: 'subtle', style: { fontSize: 'calc(12rem / 14)', marginTop: '12px' } },
-              ctx.mod
-                ? topRole
-                  ? `Your highest role: @${topRole.name}. You can only act on members ranked below it.`
-                  : 'You have no roles in this server.'
-                : topRole
-                  ? `Highest bot role: @${topRole.name}. The bot can only manage members and roles below it.`
-                  : 'The bot has no roles in this server.',
-            ),
-          ),
-        ),
-        ctx.mod ? OverviewTab.rolesCard(ctx) : h('div', { class: 'grid cols-2' }, OverviewTab.rolesCard(ctx), OverviewTab.settingsCard(ctx)),
+        { class: 'srv-mini-grid' },
+        h('div', { class: 'srv-mini wide' }, h('span', { class: 'srv-mini-label' }, 'Owner'), ownerEl, ownerSub),
+        tile('Created', fmtDate(created), fmtRelative(created)),
+        tile('Verification', VERIFICATION[g.verification_level] || '—'),
+        tile('Boosts', fmtNum(g.premium_subscription_count || 0), `Level ${g.premium_tier || 0}`),
+        tile('Language', g.preferred_locale || '—'),
+      ),
+      h('div', { class: 'srv-sec-title', style: { marginTop: '16px', marginBottom: '8px' } }, 'Features'),
+      features.length ? featureList : h('span', { class: 'subtle' }, 'None'),
+    );
+  },
+
+  permsCard(ctx) {
+    const { srv } = ctx;
+    const bits = ServerPage.perms(ctx);
+    const list = [
+      ['Administrator', PERM.ADMINISTRATOR],
+      ['Manage Server', PERM.MANAGE_GUILD],
+      ['Manage Roles', PERM.MANAGE_ROLES],
+      ['Manage Channels', PERM.MANAGE_CHANNELS],
+      ['Kick Members', PERM.KICK_MEMBERS],
+      ['Ban Members', PERM.BAN_MEMBERS],
+      ['Timeout Members', PERM.MODERATE_MEMBERS],
+      ['Manage Messages', PERM.MANAGE_MESSAGES],
+      ['Manage Nicknames', PERM.MANAGE_NICKNAMES],
+      ['View Audit Log', PERM.VIEW_AUDIT_LOG],
+    ];
+    const has = list.filter(([, p]) => ServerPage.can(bits, p)).length;
+    const topRole = srv.roles.filter((r) => srv.botMember.roles.includes(r.id)).sort((a, b) => b.position - a.position)[0];
+    return h(
+      'section',
+      { class: 'card' },
+      h('div', { class: 'card-head' }, h('h3', null, ctx.mod ? 'Your permissions' : 'Bot permissions'), h('span', { class: `badge ${has === list.length ? 'ok' : 'gold'}` }, `${has} of ${list.length}`)),
+      h(
+        'ul',
+        { class: 'srv-perms' },
+        list.map(([label, perm]) => {
+          const ok = ServerPage.can(bits, perm);
+          return h('li', { class: ok ? 'ok' : 'no' }, icon(ok ? 'check' : 'x'), h('span', { class: 'ellipsis' }, label));
+        }),
+      ),
+      h(
+        'p',
+        { class: 'srv-note' },
+        ctx.mod
+          ? topRole
+            ? ['Your highest role is ', h('b', null, `@${topRole.name}`), '. You can only act on members ranked below it.']
+            : 'You have no roles in this server.'
+          : topRole
+            ? ['Highest bot role: ', h('b', null, `@${topRole.name}`), '. The bot can only manage members and roles below it.']
+            : 'The bot has no roles in this server.',
       ),
     );
   },
@@ -333,54 +407,116 @@ const OverviewTab = {
     const roles = srv.roles.filter((r) => r.id !== srv.guild.id).sort((a, b) => b.position - a.position);
     const manageable = (role) => !role.managed && role.position < top;
     // Picking several: owners only, and only roles the bot can manage.
-    const picks = ctx.mod ? null : srv.rolePicks;
+    const picks = ctx.mod ? null : (srv.rolePicks ||= new Set());
     if (picks) for (const id of picks) if (!roles.some((r) => r.id === id && manageable(r))) picks.delete(id);
-    const addBtn = ctx.mod ? null : h('button', { class: 'btn sm', onclick: () => OverviewTab.createRole(ctx) }, icon('plus'), 'New role');
-    const pickBtn = ctx.mod ? null : pickToggle(picks, 'Pick several roles to clone or delete at once', () => { srv.rolePicks = picks ? null : new Set(); ctx.rerender(); });
+    const pickable = roles.filter(manageable).map((r) => r.id);
     const action = (label, ic, danger, run) => {
       const btn = h('button', { class: `btn sm ${danger ? 'danger' : ''}`, disabled: !picks.size }, icon(ic), label);
       btn.addEventListener('click', withBusy(btn, run));
       return btn;
     };
+    // The highest role of the bot (or of the moderator): everything below it can be managed.
+    const ownTop = roles.find((r) => srv.botMember.roles.includes(r.id));
+
+    // How many members have each role, once the member list is loaded.
+    let counts = null;
+    if (srv.members) {
+      counts = new Map();
+      for (const m of srv.members) for (const id of m.roles) counts.set(id, (counts.get(id) || 0) + 1);
+    }
+    const countBtn = srv.members || srv.membersError
+      ? null
+      : h('button', { class: 'btn sm ghost', disabled: srv.membersLoading, title: 'Loads the member list to count who has each role', onclick: () => { MembersTab.load(ctx); ctx.rerender(); } }, icon('users'), srv.membersLoading ? 'Counting…' : 'Count members');
+
+    const body = h('div');
+    const draw = () => {
+      const q = (srv.roleQuery || '').trim().toLowerCase();
+      const shown = q ? roles.filter((r) => r.name.toLowerCase().includes(q) || r.id === q) : roles;
+      const rows = [];
+      let dividerDone = !Number.isFinite(top) || !ownTop;
+      for (const role of shown) {
+        if (!dividerDone && role.position < top) {
+          dividerDone = true;
+          if (rows.length) rows.push(h('div', { class: 'srv-divider' }, h('span', null, ctx.mod ? 'Below your highest role' : 'Below the bot’s highest role: the bot can manage these')));
+        }
+        rows.push(OverviewTab.roleRow(ctx, role, { picks, can: manageable(role), counts, isTop: role === ownTop }));
+      }
+      body.replaceChildren(...(rows.length ? rows : [h('div', { class: 'empty' }, icon('tag'), h('h3', null, q ? 'No roles match' : 'No roles yet'), q ? null : h('p', null, 'Roles group members and give them permissions.'))]));
+    };
+    draw();
+
+    const allOn = pickable.length > 0 && pickable.every((id) => picks?.has(id));
     return h(
-      'div',
-      { class: 'card flush' },
-      h('div', { class: 'card-head', style: { padding: '16px 16px 0' } }, icon('tag'), h('h3', null, `Roles (${roles.length})`), pickBtn, addBtn),
-      picks
-        ? Bulk.bar(picks, roles.filter(manageable).map((r) => r.id), ctx.rerender, [
-            action('Clone', 'copy', false, () => OverviewTab.cloneRoles(ctx, picks)),
-            action('Delete', 'trash', true, () => OverviewTab.deleteRoles(ctx, picks)),
-          ])
-        : null,
+      'section',
+      { class: `srv-table srv-roles ${ctx.mod ? 'no-pick' : ''}` },
       h(
         'div',
-        { class: 'list', style: { maxHeight: '360px', overflowY: 'auto' } },
-        roles.map((role) => {
-          const can = manageable(role);
-          const toggle = () => {
-            if (picks.has(role.id)) picks.delete(role.id);
-            else picks.add(role.id);
-            ctx.rerender();
-          };
-          return h(
-            'div',
-            {
-              class: `list-row ${picks && can ? 'clickable' : ''} ${picks?.has(role.id) ? 'selected' : ''}`,
-              style: { minHeight: '46px', padding: '6px 16px' },
-              title: picks && !can ? 'The bot cannot manage this role' : '',
-              onclick: picks && can ? toggle : null,
-            },
-            picks ? Bulk.box(picks.has(role.id), !can) : null,
-            h('span', { class: 'dot', style: { width: '12px', height: '12px', borderRadius: '50%', background: roleColor(role), flexShrink: 0 } }),
-            h('span', { class: 'grow ellipsis', style: { fontWeight: 500 } }, role.name),
-            role.managed ? h('span', { class: 'badge peri' }, 'Integration') : null,
-            BigInt(role.permissions) & PERM.ADMINISTRATOR ? h('span', { class: 'badge coral' }, 'Admin') : null,
-            role.hoist ? h('span', { class: 'badge' }, 'Hoisted') : null,
-            ctx.mod || picks
-              ? null
-              : h('button', { class: 'icon-btn danger', title: can ? 'Delete role' : 'The bot cannot manage this role', disabled: !can, onclick: () => OverviewTab.deleteRole(ctx, role) }, icon('trash')),
-          );
-        }),
+        { class: 'srv-table-head' },
+        h('h3', null, 'Roles', h('span', { class: 'num' }, fmtNum(roles.length))),
+        h('div', { class: 'grow' }),
+        countBtn,
+        h('div', { class: 'srv-search sm' }, searchBox('Find a role…', (v) => { srv.roleQuery = v; draw(); }, srv.roleQuery || '')),
+      ),
+      h(
+        'div',
+        { class: 'srv-thead' },
+        picks?.size
+          ? Bulk.bar(picks, pickable, ctx.rerender, [action('Clone', 'copy', false, () => OverviewTab.cloneRoles(ctx, picks)), action('Delete', 'trash', true, () => OverviewTab.deleteRoles(ctx, picks))])
+          : null,
+        h(
+          'div',
+          { class: 'srv-tr srv-th' },
+          picks
+            ? pickBox(allOn, () => { if (allOn) picks.clear(); else for (const id of pickable) picks.add(id); ctx.rerender(); }, { disabled: !pickable.length, title: allOn ? 'Clear the selection' : 'Select every role the bot can manage', indeterminate: picks.size > 0 && !allOn })
+            : h('span'),
+          h('span', null, 'Role'),
+          h('span', { class: 'col-count' }, 'Members'),
+          h('span'),
+        ),
+      ),
+      body,
+      counts && srv.membersTruncated ? h('p', { class: 'srv-foot-note' }, 'Member counts are from the first 10,000 members.') : null,
+    );
+  },
+
+  roleRow(ctx, role, { picks, can, counts, isTop }) {
+    const on = !!picks?.has(role.id);
+    const toggle = () => {
+      if (on) picks.delete(role.id);
+      else picks.add(role.id);
+      ctx.rerender();
+    };
+    const lockedWhy = role.managed ? 'Managed by an integration or bot, so it can’t be changed here' : ctx.mod ? 'Ranked at or above your highest role' : 'Ranked at or above the bot’s highest role';
+    return h(
+      'div',
+      {
+        class: `srv-tr ${picks && can ? 'clickable' : ''} ${on ? 'picked' : ''} ${can ? '' : 'locked'}`,
+        onclick: picks && can ? toggle : null,
+        onkeydown: picks && can ? rowKeys : null,
+        tabindex: picks && can ? 0 : null,
+      },
+      picks ? (can ? pickBox(on, toggle, { title: `Select @${role.name}` }) : h('span', { class: 'srv-lock', title: lockedWhy }, icon('lock'))) : h('span'),
+      h(
+        'div',
+        { class: 'srv-role' },
+        h('span', { class: 'srv-swatch', style: { background: roleColor(role) } }),
+        h('span', { class: 'srv-role-name ellipsis', title: role.name }, role.name),
+        h(
+          'span',
+          { class: 'srv-badges' },
+          isTop ? h('span', { class: 'badge blue' }, icon(ctx.mod ? 'shield' : 'bot'), ctx.mod ? 'Your top role' : 'Bot’s role') : null,
+          BigInt(role.permissions) & PERM.ADMINISTRATOR ? h('span', { class: 'badge coral' }, 'Admin') : null,
+          role.managed ? h('span', { class: 'badge peri' }, 'Integration') : null,
+          role.hoist ? h('span', { class: 'badge', title: 'Members with it are shown separately in the member list' }, 'Hoisted') : null,
+          role.mentionable ? h('span', { class: 'badge', title: 'Anyone can @mention it' }, '@') : null,
+        ),
+      ),
+      h('span', { class: 'col-count num' }, counts ? fmtNum(counts.get(role.id) || 0) : '—'),
+      h(
+        'div',
+        { class: 'srv-row-actions' },
+        h('button', { class: 'icon-btn', title: 'Copy role ID', onclick: (e) => { e.stopPropagation(); copyText(role.id, 'Role ID copied'); } }, icon('copy')),
+        ctx.mod ? null : h('button', { class: 'icon-btn danger', title: can ? 'Delete role' : lockedWhy, disabled: !can, onclick: (e) => { e.stopPropagation(); OverviewTab.deleteRole(ctx, role); } }, icon('trash')),
       ),
     );
   },
@@ -473,7 +609,8 @@ const OverviewTab = {
   settingsCard(ctx) {
     const { srv } = ctx;
     const nameInput = h('input', { class: 'input', value: srv.guild.name, maxlength: 100 });
-    const saveBtn = h('button', { class: 'btn' }, icon('save'), 'Save');
+    const saveBtn = h('button', { class: 'btn', disabled: true }, icon('save'), 'Save');
+    nameInput.addEventListener('input', () => (saveBtn.disabled = !nameInput.value.trim() || nameInput.value.trim() === srv.guild.name));
     saveBtn.addEventListener(
       'click',
       withBusy(saveBtn, async () => {
@@ -487,16 +624,15 @@ const OverviewTab = {
       }),
     );
     return h(
-      'div',
+      'section',
       { class: 'card' },
-      h('div', { class: 'card-head' }, icon('edit'), h('h3', null, 'Server settings')),
-      h('div', { class: 'stack' }, field('Server name', h('div', { class: 'row' }, h('div', { class: 'grow' }, nameInput), saveBtn))),
-      h('div', { style: { height: '1px', background: 'var(--border)', margin: '18px 0' } }),
+      h('div', { class: 'card-head' }, h('h3', null, 'Server settings')),
+      field('Server name', h('div', { class: 'srv-inline-form' }, nameInput, saveBtn)),
       h(
         'div',
-        { class: 'row' },
-        h('div', { class: 'grow' }, h('div', { style: { fontWeight: 600 } }, 'Remove the bot from this server'), h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, 'You can invite it again any time.')),
-        h('button', { class: 'btn danger', onclick: () => OverviewTab.leave(ctx) }, icon('kick'), 'Leave server'),
+        { class: 'srv-danger', style: { marginTop: '16px' } },
+        h('div', { class: 'grow' }, h('b', null, 'Remove the bot from this server'), h('small', null, 'Its tools stop working here. You can invite it again any time.')),
+        h('button', { class: 'btn sm danger', onclick: () => OverviewTab.leave(ctx) }, icon('kick'), 'Leave server'),
       ),
     );
   },
@@ -869,12 +1005,12 @@ const Bulk = {
   bar(picks, all, redraw, actions) {
     return h(
       'div',
-      { class: 'bulk-bar' },
-      h('b', null, `${picks.size} selected`),
+      { class: 'srv-bulk', role: 'toolbar', 'aria-label': 'Selected items' },
+      h('span', { class: 'srv-bulk-count' }, h('b', { class: 'num' }, fmtNum(picks.size)), 'selected'),
       h('button', { class: 'btn sm ghost', disabled: !all.length || all.every((id) => picks.has(id)), onclick: () => { for (const id of all) picks.add(id); redraw(); } }, `Select all${all.length > 1 ? ` ${fmtNum(all.length)}` : ''}`),
-      picks.size ? h('button', { class: 'btn sm ghost', onclick: () => { picks.clear(); redraw(); } }, 'Clear') : null,
+      picks.size ? h('button', { class: 'btn sm ghost', onclick: () => { picks.clear(); redraw(); } }, icon('x'), 'Clear') : null,
       h('div', { class: 'grow' }),
-      actions,
+      h('div', { class: 'srv-bulk-actions' }, actions),
     );
   },
 
@@ -913,15 +1049,18 @@ const Cases = {
   row(ctx, c) {
     return h(
       'div',
-      { class: 'case-row' },
+      { class: `srv-case ${CASE_STYLES[c.type] || ''}` },
       h(
         'div',
-        { class: 'row wrap', style: { gap: '6px' } },
-        h('span', { class: `badge ${CASE_STYLES[c.type] || ''}` }, `#${c.number} ${CASE_LABELS[c.type] || c.type}`),
+        { class: 'srv-case-top' },
+        h('span', { class: `badge ${CASE_STYLES[c.type] || ''}` }, CASE_LABELS[c.type] || c.type),
         c.duration ? h('span', { class: 'badge' }, c.duration) : null,
-        h('span', { class: 'subtle', title: fmtDate(c.at) }, `${fmtRelative(c.at)} · by ${Cases.moderatorName(ctx, c.moderatorId)}`),
+        h('span', { class: 'srv-case-num num' }, `#${c.number}`),
+        h('span', { class: 'grow' }),
+        h('span', { class: 'srv-case-when', title: new Date(c.at).toLocaleString() }, fmtRelative(c.at)),
       ),
-      h('div', { class: 'case-reason' }, c.reason || 'No reason given'),
+      h('div', { class: 'srv-case-reason' }, c.reason || h('span', { class: 'subtle' }, 'No reason given')),
+      h('div', { class: 'srv-case-by' }, `by ${Cases.moderatorName(ctx, c.moderatorId)}`),
     );
   },
 
@@ -937,23 +1076,26 @@ const Cases = {
     if (!state) Cases.load(ctx, userId);
     const head = h(
       'div',
-      { class: 'row', style: { marginBottom: '8px' } },
-      h('div', { class: 'label grow' }, 'Cases', state?.list?.length ? h('span', { class: 'subtle', style: { fontWeight: 400 } }, ` — ${Cases.summary(state.list)}`) : null),
+      { class: 'srv-sec-title' },
+      h('span', null, 'Cases'),
+      state?.list?.length ? h('span', { class: 'badge' }, fmtNum(state.list.length)) : null,
+      h('span', { class: 'grow' }),
       h('button', { class: 'icon-btn', title: 'Reload cases', onclick: () => Cases.load(ctx, userId) }, icon('refresh')),
     );
     let body;
-    if (!state || state.loading) body = h('div', { class: 'skeleton' });
-    else if (state.error) body = h('div', { class: 'subtle' }, state.error);
-    else if (!state.list.length) body = h('div', { class: 'subtle' }, 'No warnings or moderation cases.');
+    if (!state || state.loading) body = h('div', { class: 'skeleton', style: { height: '64px' } });
+    else if (state.error) body = h('div', { class: 'srv-note' }, state.error);
+    else if (!state.list.length) body = h('div', { class: 'srv-note' }, icon('check'), 'No warnings or moderation cases.');
     else {
       body = h(
         'div',
-        { class: 'case-list' },
+        { class: 'srv-cases' },
+        h('div', { class: 'srv-note' }, Cases.summary(state.list)),
         state.list.slice(0, 3).map((c) => Cases.row(ctx, c)),
-        state.list.length > 3 ? h('button', { class: 'btn sm ghost', onclick: () => Cases.showAll(ctx, userId, label) }, `All ${state.list.length} cases`) : null,
+        state.list.length > 3 ? h('button', { class: 'btn sm ghost', onclick: () => Cases.showAll(ctx, userId, label) }, icon('list'), `See all ${state.list.length} cases`) : null,
       );
     }
-    return h('div', null, head, body);
+    return h('section', { class: 'srv-panel-sec' }, head, body);
   },
 
   async showAll(ctx, userId, label) {
@@ -967,7 +1109,7 @@ const Cases = {
       title: `Cases for ${label}`,
       wide: true,
       body: list.length
-        ? [h('p', { class: 'muted' }, Cases.summary(list)), h('div', { class: 'case-list' }, list.map((c) => Cases.row(ctx, c)))]
+        ? [h('p', { class: 'muted' }, Cases.summary(list)), h('div', { class: 'srv-cases' }, list.map((c) => Cases.row(ctx, c)))]
         : h('div', { class: 'empty' }, icon('shield'), h('h3', null, 'No cases'), h('p', null, 'Warnings, timeouts, kicks and bans show up here once they are recorded in #mod-cases.')),
       actions: [{ label: 'Close', kind: 'ghost' }],
     });
@@ -995,33 +1137,51 @@ const MembersTab = {
     ctx.rerender();
   },
 
+  headActions(ctx) {
+    return [h('button', { class: 'btn sm', onclick: () => MembersTab.lookup(ctx) }, icon('search'), 'Look up by ID')];
+  },
+
+  // Who to show besides the search and the role: everyone, people, bots or those timed out.
+  KINDS: [['', 'Everyone'], ['people', 'People'], ['bots', 'Bots'], ['timedout', 'Timed out']],
+
   render(ctx, el) {
     const { srv } = ctx;
     if (!srv.members && !srv.membersLoading && !srv.membersError) MembersTab.load(ctx);
+    if (!(srv.memberPicks instanceof Set)) srv.memberPicks = new Set();
+    srv.memberKind ??= '';
 
     const body = h('div');
     const draw = () => body.replaceChildren(MembersTab.body(ctx, draw));
     const roleOptions = [['', 'All roles'], ...srv.roles.filter((r) => r.id !== srv.guild.id).sort((a, b) => b.position - a.position).map((r) => [r.id, r.name])];
-    const reload = h('button', { class: 'btn sm', title: 'Reload members' }, icon('refresh'), 'Reload');
+    const reload = h('button', { class: 'btn sm ghost', title: 'Load the member list again' }, icon('refresh'), 'Reload');
     reload.addEventListener('click', () => {
       srv.members = null;
       MembersTab.load(ctx);
       ctx.rerender();
     });
+    const kinds = h('div', { class: 'seg', role: 'radiogroup', 'aria-label': 'Show' });
+    for (const [kind, label] of MembersTab.KINDS) {
+      const btn = h('button', { type: 'button', role: 'radio', 'aria-checked': String(srv.memberKind === kind), class: `seg-btn ${srv.memberKind === kind ? 'active' : ''}` }, label);
+      btn.addEventListener('click', () => {
+        srv.memberKind = kind;
+        srv.memberLimit = 200;
+        for (const b of kinds.children) {
+          b.classList.toggle('active', b === btn);
+          b.setAttribute('aria-checked', String(b === btn));
+        }
+        draw();
+      });
+      kinds.append(btn);
+    }
 
     el.append(
       h(
         'div',
-        { class: 'toolbar' },
-        searchBox('Search name, nickname or ID…', (q) => { srv.memberQuery = q; srv.memberLimit = 200; draw(); }, srv.memberQuery),
-        h('div', { style: { width: '200px' } }, selectEl(roleOptions, srv.memberRole, (v) => { srv.memberRole = v; srv.memberLimit = 200; draw(); })),
+        { class: 'srv-toolbar' },
+        h('div', { class: 'srv-search' }, searchBox('Search name, nickname or ID…', (q) => { srv.memberQuery = q; srv.memberLimit = 200; draw(); }, srv.memberQuery)),
+        h('div', { class: 'srv-filter' }, selectEl(roleOptions, srv.memberRole, (v) => { srv.memberRole = v; srv.memberLimit = 200; draw(); })),
+        kinds,
         h('div', { class: 'grow' }),
-        pickToggle(srv.memberPicks, 'Pick several members to time out, kick, ban or give a role to at once', () => {
-          srv.memberPicks = srv.memberPicks ? null : new Set();
-          srv.selectedMemberId = null;
-          ctx.rerender();
-        }),
-        h('button', { class: 'btn sm', onclick: () => MembersTab.lookup(ctx) }, icon('search'), 'Look up by ID'),
         reload,
       ),
       body,
@@ -1034,6 +1194,9 @@ const MembersTab = {
     const q = srv.memberQuery.trim().toLowerCase();
     return (srv.members || []).filter((m) => {
       if (srv.memberRole && !m.roles.includes(srv.memberRole)) return false;
+      if (srv.memberKind === 'people' && m.user.bot) return false;
+      if (srv.memberKind === 'bots' && !m.user.bot) return false;
+      if (srv.memberKind === 'timedout' && !MembersTab.timedOut(m)) return false;
       if (!q) return true;
       return [m.nick, m.user.username, m.user.global_name, m.user.id].some((v) => v && v.toLowerCase().includes(q));
     });
@@ -1041,43 +1204,70 @@ const MembersTab = {
 
   body(ctx, draw) {
     const { srv } = ctx;
-    if (srv.membersError) return MembersTab.errorView(ctx);
-    if (!srv.members) return h('div', { class: 'loading-block' }, [1, 2, 3, 4, 5, 6].map(() => h('div', { class: 'skeleton' })));
+    if (srv.membersError) {
+      srv.panelKey = null;
+      return MembersTab.errorView(ctx);
+    }
+    if (!srv.members) return h('div', { class: 'srv-table' }, h('div', { class: 'srv-tr srv-th' }), srvSkeleton(8));
 
     const list = MembersTab.filtered(ctx);
     const shown = list.slice(0, srv.memberLimit);
     const picks = srv.memberPicks;
-    const selected = picks ? null : MembersTab.findMember(ctx, srv.selectedMemberId);
-    const select = (id) => {
-      if (picks) {
-        if (picks.has(id)) picks.delete(id);
-        else picks.add(id);
-      } else srv.selectedMemberId = srv.selectedMemberId === id ? null : id;
+    const picking = picks.size > 0;
+    const selected = picking ? null : MembersTab.findMember(ctx, srv.selectedMemberId);
+    // While some are picked, a click picks; otherwise it opens the member's panel.
+    const pick = (id) => {
+      if (picks.has(id)) picks.delete(id);
+      else picks.add(id);
+      srv.selectedMemberId = null;
       draw();
     };
+    const open = (id) => {
+      if (picks.size) return pick(id);
+      srv.selectedMemberId = srv.selectedMemberId === id ? null : id;
+      draw();
+    };
+    // "Select all" skips the owner and the bot (or the moderator) itself; up to 1,000 at a time.
+    const all = list.filter((m) => m.user.id !== srv.guild.owner_id && m.user.id !== ctx.botId).slice(0, 1000).map((m) => m.user.id);
+    const allOn = all.length > 0 && all.every((id) => picks.has(id));
+    const filteredOut = list.length !== srv.members.length;
+    const clearFilters = () => {
+      srv.memberQuery = '';
+      srv.memberRole = '';
+      srv.memberKind = '';
+      ctx.rerender();
+    };
 
-    const listCard = h(
+    const table = h(
       'div',
-      { class: 'card flush' },
-      picks ? MembersTab.bulkBar(ctx, picks, list, draw) : null,
+      { class: `srv-table srv-members ${picking ? 'picking' : ''}` },
       h(
         'div',
-        { class: 'list-head' },
-        h('span', { class: 'grow' }, `${fmtNum(list.length)} of ${fmtNum(srv.members.length)} members${srv.membersTruncated ? ' (first 10,000)' : ''}`),
-        selected ? null : h('span', { class: 'col-roles' }, 'Roles'),
-        selected ? null : h('span', { class: 'col-date' }, 'Joined'),
-        h('span', { class: 'col-actions' }, 'Actions'),
+        { class: 'srv-thead' },
+        picking ? MembersTab.bulkBar(ctx, picks, list, draw) : null,
+        h(
+          'div',
+          { class: 'srv-tr srv-th' },
+          pickBox(allOn, () => { if (allOn) picks.clear(); else for (const id of all) picks.add(id); srv.selectedMemberId = null; draw(); }, { disabled: !all.length, title: allOn ? 'Clear the selection' : `Select ${all.length === 1 ? 'this member' : `these ${fmtNum(all.length)}`}`, indeterminate: picking && !allOn }),
+          h('span', { class: 'ellipsis' }, `${fmtNum(list.length)} ${filteredOut ? `of ${fmtNum(srv.members.length)} ` : ''}member${srv.members.length === 1 ? '' : 's'}${srv.membersTruncated ? ' (first 10,000)' : ''}`),
+          h('span', { class: 'col-roles' }, 'Roles'),
+          h('span', { class: 'col-date' }, 'Joined'),
+          h('span', { class: 'col-actions' }),
+        ),
       ),
       shown.length
-        ? h('div', { class: 'list' }, shown.map((m) => MembersTab.row(ctx, m, select, !!selected)))
-        : h('div', { class: 'empty' }, icon('users'), h('h3', null, 'No members match')),
+        ? shown.map((m) => MembersTab.row(ctx, m, open, pick))
+        : h('div', { class: 'empty' }, icon('users'), h('h3', null, 'No members match'), h('p', null, 'Try another name, or show everyone again.'), filteredOut ? h('button', { class: 'btn sm', onclick: clearFilters }, 'Clear filters') : null),
       list.length > shown.length
-        ? h('div', { class: 'more-row' }, h('button', { class: 'btn sm', onclick: () => { srv.memberLimit += 300; draw(); } }, `Show more (${fmtNum(list.length - shown.length)} left)`))
+        ? h('div', { class: 'srv-more' }, h('button', { class: 'btn sm', onclick: () => { srv.memberLimit += 300; draw(); } }, icon('chevronDown'), `Show more · ${fmtNum(list.length - shown.length)} left`))
         : null,
     );
 
-    if (!selected) return listCard;
-    return h('div', { class: 'split' }, listCard, h('div', { class: 'sticky' }, MembersTab.panel(ctx, selected, () => select(selected.user.id))));
+    if (!selected) {
+      srv.panelKey = null;
+      return table;
+    }
+    return h('div', { class: 'srv-with-panel' }, table, MembersTab.panel(ctx, selected, () => open(selected.user.id)));
   },
 
   findMember(ctx, id) {
@@ -1118,7 +1308,8 @@ const MembersTab = {
   memberName: (m) => m.nick || displayName(m.user),
   timedOut: (m) => m.communication_disabled_until && new Date(m.communication_disabled_until) > new Date(),
 
-  row(ctx, m, select, compact) {
+  row(ctx, m, open, pick) {
+    const { srv } = ctx;
     const roles = ServerPage.memberRoles(ctx, m);
     const colored = roles.find((r) => r.color);
     const name = MembersTab.memberName(m);
@@ -1126,112 +1317,122 @@ const MembersTab = {
       e.stopPropagation();
       fn();
     };
-    const picks = ctx.srv.memberPicks;
-    const on = picks ? picks.has(m.user.id) : ctx.srv.selectedMemberId === m.user.id;
+    const picked = srv.memberPicks.has(m.user.id);
+    const selected = !srv.memberPicks.size && srv.selectedMemberId === m.user.id;
     return h(
       'div',
-      { class: `list-row clickable ${on ? 'selected' : ''}`, onclick: () => select(m.user.id) },
-      picks ? Bulk.box(on) : null,
-      h('img', { class: 'avatar', src: memberAvatar(ctx.guildId, m, 64), width: 36, height: 36, alt: '', loading: 'lazy' }),
+      { class: `srv-tr clickable ${picked ? 'picked' : ''} ${selected ? 'selected' : ''}`, tabindex: 0, onclick: () => open(m.user.id), onkeydown: rowKeys, 'aria-selected': String(selected) },
+      pickBox(picked, () => pick(m.user.id), { title: `Select ${name}` }),
       h(
         'div',
-        { class: 'grow', style: { minWidth: 0 } },
+        { class: 'srv-who' },
+        h('img', { class: 'avatar', src: memberAvatar(ctx.guildId, m, 64), width: 34, height: 34, alt: '', loading: 'lazy' }),
         h(
           'div',
-          { class: 'row', style: { gap: '6px' } },
-          h('span', { class: 'primary ellipsis', style: colored ? { color: roleColor(colored) } : null }, name),
-          m.user.bot ? h('span', { class: 'badge peri' }, 'BOT') : null,
-          ctx.srv.guild.owner_id === m.user.id ? h('span', { class: 'badge gold' }, icon('crown'), 'Owner') : null,
-          MembersTab.timedOut(m) ? h('span', { class: 'badge coral' }, icon('clock'), 'Timed out') : null,
+          { class: 'srv-who-text' },
+          h(
+            'div',
+            { class: 'srv-who-name' },
+            h('span', { class: 'ellipsis', title: name, style: colored ? { color: roleColor(colored) } : null }, name),
+            m.user.bot ? h('span', { class: 'badge peri' }, 'Bot') : null,
+            srv.guild.owner_id === m.user.id ? h('span', { class: 'badge gold', title: 'Server owner' }, icon('crown')) : null,
+            MembersTab.timedOut(m) ? h('span', { class: 'badge coral', title: `Timed out until ${new Date(m.communication_disabled_until).toLocaleString()}` }, icon('clock'), 'Timed out') : null,
+          ),
+          h('div', { class: 'srv-who-sub ellipsis' }, `@${m.user.username}`),
         ),
-        h('div', { class: 'secondary ellipsis' }, `@${m.user.username}`),
       ),
-      compact ? null : h('div', { class: 'col-roles' }, roles.slice(0, 2).map(roleChip), roles.length > 2 ? h('span', { class: 'chip' }, `+${roles.length - 2}`) : null),
-      compact ? null : h('div', { class: 'col-date' }, fmtDate(m.joined_at)),
+      h('div', { class: 'col-roles srv-chips' }, roles.slice(0, 2).map(roleChip), roles.length > 2 ? h('span', { class: 'chip more', title: roles.slice(2).map((r) => r.name).join(', ') }, `+${roles.length - 2}`) : null, !roles.length ? h('span', { class: 'subtle' }, '—') : null),
+      h('div', { class: 'col-date', title: m.joined_at ? fmtRelative(m.joined_at) : '' }, fmtDate(m.joined_at)),
       h(
         'div',
-        { class: 'col-actions' },
-        h('button', { class: 'icon-btn', title: 'Timeout', onclick: stop(() => Mod.timeout(ctx, m.user.id, name)) }, icon('clock')),
-        h('button', { class: 'icon-btn danger', title: 'Kick', onclick: stop(() => Mod.kick(ctx, m.user.id, name)) }, icon('kick')),
-        h('button', { class: 'icon-btn danger', title: 'Ban', onclick: stop(() => Mod.ban(ctx, m.user.id, name)) }, icon('ban')),
+        { class: 'col-actions srv-row-actions' },
+        h('button', { class: 'icon-btn', title: `Time out ${name}`, onclick: stop(() => Mod.timeout(ctx, m.user.id, name)) }, icon('clock')),
+        h('button', { class: 'icon-btn danger', title: `Kick ${name}`, onclick: stop(() => Mod.kick(ctx, m.user.id, name)) }, icon('kick')),
+        h('button', { class: 'icon-btn danger', title: `Ban ${name}`, onclick: stop(() => Mod.ban(ctx, m.user.id, name)) }, icon('ban')),
       ),
     );
   },
 
+  // The member's details beside the table (a slide-over in a narrow window).
   panel(ctx, m, close) {
     const { srv } = ctx;
     const name = MembersTab.memberName(m);
     const assignable = MembersTab.assignable(ctx);
     const locked = ServerPage.memberRoles(ctx, m).filter((r) => !assignable.includes(r));
     const timedOut = MembersTab.timedOut(m);
+    const qa = (label, ic, onclick, cls = '') => h('button', { class: `srv-qa ${cls}`, onclick }, icon(ic), h('span', null, label));
+    const badges = [
+      m.user.bot ? h('span', { class: 'badge peri' }, icon('bot'), 'Bot') : null,
+      srv.guild.owner_id === m.user.id ? h('span', { class: 'badge gold' }, icon('crown'), 'Owner') : null,
+      timedOut ? h('span', { class: 'badge coral' }, icon('clock'), `Timed out until ${new Date(m.communication_disabled_until).toLocaleString()}`) : null,
+      m.pending ? h('span', { class: 'badge' }, 'Pending screening') : null,
+      m.premium_since ? h('span', { class: 'badge peri' }, icon('sparkle'), 'Booster') : null,
+    ].filter(Boolean);
 
-    return h(
-      'div',
-      { class: 'card flush member-panel' },
-      h(
-        'div',
-        { class: 'head', style: { position: 'relative' } },
-        h('button', { class: 'icon-btn', style: { position: 'absolute', top: '10px', right: '10px' }, onclick: close, title: 'Close' }, icon('x')),
-        h('img', { class: 'avatar', src: memberAvatar(ctx.guildId, m, 256), width: 84, height: 84, alt: '' }),
-        h('h3', { style: { fontSize: 'calc(18rem / 14)' } }, name),
-        h('div', { class: 'subtle' }, `@${m.user.username}`),
+    return sidePanel(
+      srv,
+      `m:${m.user.id}`,
+      `${name}, member details`,
+      panelHead(h('img', { class: 'avatar', src: memberAvatar(ctx.guildId, m, 128), width: 52, height: 52, alt: '' }), name, `@${m.user.username}`, close),
+      badges.length ? h('div', { class: 'srv-panel-badges' }, badges) : null,
+      panelSec(
+        null,
+        null,
         h(
           'div',
-          { class: 'row wrap', style: { justifyContent: 'center', gap: '6px' } },
-          m.user.bot ? h('span', { class: 'badge peri' }, 'BOT') : null,
-          srv.guild.owner_id === m.user.id ? h('span', { class: 'badge gold' }, icon('crown'), 'Owner') : null,
-          timedOut ? h('span', { class: 'badge coral' }, icon('clock'), `Timed out until ${new Date(m.communication_disabled_until).toLocaleString()}`) : null,
-          m.pending ? h('span', { class: 'badge' }, 'Pending screening') : null,
+          { class: 'srv-qa-grid' },
+          m.user.bot ? null : qa('Warn', 'alert', () => Mod.warn(ctx, m.user.id, name)),
+          timedOut ? qa('End timeout', 'clock', () => Mod.removeTimeout(ctx, m.user.id, name), 'on') : qa('Timeout', 'clock', () => Mod.timeout(ctx, m.user.id, name)),
+          qa('Nickname', 'edit', () => Mod.nickname(ctx, m)),
+          ctx.mod ? null : qa('Send DM', 'send', () => Mod.dm(ctx, m.user)),
+          qa('Mention', 'copy', () => copyText(`<@${m.user.id}>`, 'Mention copied')),
         ),
       ),
-      h(
-        'div',
-        { class: 'body' },
+      panelSec(
+        'Details',
+        null,
         h(
           'dl',
-          { class: 'kv' },
+          { class: 'kv srv-kv' },
           h('dt', null, 'User ID'),
-          h('dd', null, h('span', { class: 'mono', style: { cursor: 'pointer' }, onclick: () => copyText(m.user.id, 'User ID copied') }, m.user.id)),
-          h('dt', null, 'Joined server'),
-          h('dd', null, m.joined_at ? `${fmtDate(m.joined_at)} (${fmtRelative(m.joined_at)})` : '—'),
-          h('dt', null, 'Account created'),
-          h('dd', null, fmtDate(snowflakeDate(m.user.id))),
+          h('dd', null, h('button', { class: 'srv-copy mono', title: 'Copy', onclick: () => copyText(m.user.id, 'User ID copied') }, m.user.id, icon('copy'))),
+          h('dt', null, 'Joined'),
+          h('dd', null, m.joined_at ? [fmtDate(m.joined_at), h('span', { class: 'subtle' }, ` · ${fmtRelative(m.joined_at)}`)] : '—'),
+          h('dt', null, 'Account made'),
+          h('dd', null, fmtDate(snowflakeDate(m.user.id)), h('span', { class: 'subtle' }, ` · ${fmtRelative(snowflakeDate(m.user.id))}`)),
           h('dt', null, 'Nickname'),
-          h('dd', null, m.nick || '—'),
+          h('dd', null, m.nick || h('span', { class: 'subtle' }, 'None')),
           m.premium_since ? [h('dt', null, 'Boosting since'), h('dd', null, fmtDate(m.premium_since))] : null,
         ),
+      ),
+      panelSec(
+        'Roles',
+        assignable.length ? 'Click a role to give it or take it away.' : null,
         h(
           'div',
-          null,
-          h('div', { class: 'label', style: { marginBottom: '8px' } }, 'Roles — click to toggle'),
-          h(
-            'div',
-            { class: 'row wrap', style: { gap: '6px' } },
-            assignable.map((role) =>
-              h(
-                'span',
-                { class: `chip toggle ${m.roles.includes(role.id) ? 'on' : ''}`, onclick: () => Mod.toggleRole(ctx, m, role) },
-                h('span', { class: 'dot', style: { background: roleColor(role) } }),
-                h('span', null, role.name),
-              ),
+          { class: 'srv-role-picker' },
+          assignable.map((role) =>
+            h(
+              'button',
+              { type: 'button', class: `chip toggle ${m.roles.includes(role.id) ? 'on' : ''}`, 'aria-pressed': String(m.roles.includes(role.id)), title: role.name, onclick: () => Mod.toggleRole(ctx, m, role) },
+              h('span', { class: 'dot', style: { background: roleColor(role) } }),
+              h('span', null, role.name),
             ),
-            locked.map((role) => h('span', { class: 'chip', style: { opacity: 0.6 }, title: ctx.mod ? "You can't change this role" : 'Above the bot — cannot change' }, icon('lock'), h('span', null, role.name))),
-            !assignable.length && !locked.length ? h('span', { class: 'subtle' }, 'No roles the bot can assign.') : null,
           ),
+          locked.map((role) => h('span', { class: 'chip srv-chip-locked', title: ctx.mod ? "You can't change this role" : 'Ranked above the bot, so it can’t be changed here' }, icon('lock'), h('span', null, role.name))),
+          !assignable.length && !locked.length ? h('span', { class: 'subtle' }, ctx.mod ? 'No roles you can give.' : 'No roles the bot can give.') : null,
         ),
-        m.user.bot ? null : Cases.section(ctx, m.user.id, name),
+      ),
+      m.user.bot ? null : Cases.section(ctx, m.user.id, name),
+      h(
+        'section',
+        { class: 'srv-panel-sec danger' },
+        h('div', { class: 'srv-sec-title' }, 'Remove from the server'),
         h(
           'div',
-          { class: 'action-grid' },
-          m.user.bot ? null : h('button', { class: 'btn', onclick: () => Mod.warn(ctx, m.user.id, name) }, icon('alert'), 'Warn'),
-          timedOut
-            ? h('button', { class: 'btn', onclick: () => Mod.removeTimeout(ctx, m.user.id, name) }, icon('clock'), 'End timeout')
-            : h('button', { class: 'btn', onclick: () => Mod.timeout(ctx, m.user.id, name) }, icon('clock'), 'Timeout'),
-          h('button', { class: 'btn', onclick: () => Mod.nickname(ctx, m) }, icon('edit'), 'Nickname'),
-          ctx.mod ? null : h('button', { class: 'btn', onclick: () => Mod.dm(ctx, m.user) }, icon('send'), 'Send DM'),
-          h('button', { class: 'btn', onclick: () => copyText(`<@${m.user.id}>`, 'Mention copied') }, icon('copy'), 'Copy mention'),
-          h('button', { class: 'btn danger', onclick: () => Mod.kick(ctx, m.user.id, name) }, icon('kick'), 'Kick'),
-          h('button', { class: 'btn danger', onclick: () => Mod.ban(ctx, m.user.id, name) }, icon('ban'), 'Ban'),
+          { class: 'srv-inline-form' },
+          h('button', { class: 'btn sm danger', onclick: () => Mod.kick(ctx, m.user.id, name) }, icon('kick'), 'Kick'),
+          h('button', { class: 'btn sm danger', onclick: () => Mod.ban(ctx, m.user.id, name) }, icon('ban'), 'Ban'),
         ),
       ),
     );
@@ -1242,25 +1443,26 @@ const MembersTab = {
     const intent = err.code === 50001 || err.status === 403;
     return h(
       'div',
-      { class: 'stack' },
+      { class: 'srv-state' },
+      h('span', { class: 'srv-icon-tile danger' }, icon(intent ? 'key' : 'alert')),
       h(
         'div',
-        { class: 'callout warn' },
-        icon('alert'),
+        { class: 'grow' },
+        h('b', null, intent ? 'Turn on Server Members Intent' : 'Could not load members'),
+        h(
+          'p',
+          null,
+          intent
+            ? 'Discord only lets a bot list members when "Server Members Intent" is on for it in the Developer Portal (Bot tab). Turn it on, save, then try again.'
+            : err.message,
+        ),
         h(
           'div',
-          { class: 'grow' },
-          intent
-            ? [h('b', null, 'Server Members Intent is off. '), 'Discord only lets a bot list members when "Server Members Intent" is enabled for it in the Developer Portal (Bot tab). Turn it on, save, then reload.']
-            : [h('b', null, 'Could not load members. '), err.message],
+          { class: 'srv-inline-form', style: { marginTop: '12px' } },
+          intent ? h('button', { class: 'btn primary', onclick: () => openExternal(`https://discord.com/developers/applications/${ctx.bot.appId || ctx.bot.id}/bot`) }, icon('external'), 'Open bot settings') : null,
+          h('button', { class: 'btn', onclick: () => { ctx.srv.membersError = null; MembersTab.load(ctx); ctx.rerender(); } }, icon('refresh'), 'Try again'),
+          h('button', { class: 'btn ghost', onclick: () => MembersTab.lookup(ctx) }, icon('search'), 'Look up a member by ID'),
         ),
-      ),
-      h(
-        'div',
-        { class: 'row' },
-        intent ? h('button', { class: 'btn teal', onclick: () => openExternal(`https://discord.com/developers/applications/${ctx.bot.appId || ctx.bot.id}/bot`) }, icon('external'), 'Open bot settings') : null,
-        h('button', { class: 'btn', onclick: () => { ctx.srv.membersError = null; MembersTab.load(ctx); ctx.rerender(); } }, icon('refresh'), 'Try again'),
-        h('button', { class: 'btn', onclick: () => MembersTab.lookup(ctx) }, icon('search'), 'Look up a member by ID instead'),
       ),
     );
   },
@@ -1290,6 +1492,7 @@ const MembersTab = {
               ctx.srv.membersError = null;
             }
             ctx.srv.selectedMemberId = id;
+            ctx.srv.memberPicks?.clear(); // so their panel opens
             ctx.view.tab = 'members';
             App.renderMain();
           },
@@ -1337,7 +1540,13 @@ const ModerationTab = {
     srv.modList ??= 'bans';
     if (srv.modList === 'bans' && !srv.bans && !srv.bansLoading && !srv.bansError) ModerationTab.loadBans(ctx);
     if (srv.modList === 'kicks' && !srv.kicks && !srv.kicksLoading && !srv.kicksError) ModerationTab.loadKicks(ctx);
-    el.append(h('div', { class: 'split', style: { gridTemplateColumns: 'minmax(0,1fr) 380px' } }, ModerationTab.removedCard(ctx), h('div', { class: 'stack', style: { gap: '16px' } }, ctx.mod ? null : ModerationTab.publicBansCard(ctx), ModerationTab.quickCard(ctx), ctx.mod ? null : ModerationTab.pruneCard(ctx))));
+    // A strip for acting on any user ID, then the ban and kick lists, with the owner's settings beside them.
+    el.append(
+      ModerationTab.quickCard(ctx),
+      ctx.mod
+        ? ModerationTab.removedCard(ctx)
+        : h('div', { class: 'srv-cq' }, h('div', { class: 'srv-layout' }, h('div', { class: 'srv-main' }, ModerationTab.removedCard(ctx)), h('div', { class: 'srv-side' }, ModerationTab.publicBansCard(ctx), ModerationTab.pruneCard(ctx)))),
+    );
   },
 
   // Private bans (only the mod and #mod-cases see them) or public ones, posted in a channel for
@@ -1378,15 +1587,12 @@ const ModerationTab = {
       }
     });
 
-    const seg = h(
-      'div',
-      { class: 'seg' },
-      h('button', { type: 'button', class: `seg-btn ${showPublic ? '' : 'active'}`, onclick: () => choose(false) }, icon('lock'), 'Private bans'),
-      h('button', { type: 'button', class: `seg-btn ${showPublic ? 'active' : ''}`, onclick: () => choose(true) }, icon('megaphone'), 'Public bans'),
-    );
+    const opt = (pub, ic, title, text) =>
+      h('button', { type: 'button', class: `srv-choice-opt ${showPublic === pub ? 'on' : ''}`, 'aria-pressed': String(showPublic === pub), onclick: () => choose(pub) }, icon(ic), h('b', null, title), h('span', null, text));
+    const seg = h('div', { class: 'srv-choice' }, opt(false, 'lock', 'Private', 'Only mods see bans'), opt(true, 'megaphone', 'Public', 'Posted in a channel'));
     const body = [seg];
     if (!showPublic) {
-      body.push(h('p', { class: 'muted', style: { fontSize: 'calc(13rem / 14)' } }, 'Only the moderator who bans sees it, and the mods who can read #mod-cases.'));
+      body.push(h('p', { class: 'srv-note' }, 'Only the moderator who bans sees it, and the mods who can read #mod-cases.'));
     } else {
       const pick = selectEl([['', 'Pick a channel…'], ...textChannels.map((c) => [c.id, `#${c.name}`])], current || '', run((v) => (v ? save(v) : ctx.rerender())));
       const createBtn = made ? null : h('button', { class: 'btn sm' }, icon('plus'), 'Create #public-execution');
@@ -1399,67 +1605,71 @@ const ModerationTab = {
         }),
       );
       body.push(
-        h('p', { class: 'muted', style: { fontSize: 'calc(13rem / 14)' } }, "Each ban is posted in this channel for everyone to see, with the member's name and the reason. Who banned them isn't shown."),
-        h('div', { class: 'row wrap' }, h('div', { style: { width: '220px' } }, pick), createBtn),
-        current ? null : h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, 'Bans stay private until you pick a channel.'),
-        h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, "Bans made here, by mods in the app and with /ban are posted. Bulk bans from Raid tools and bans made in Discord itself aren't."),
+        h('p', { class: 'srv-note' }, "Each ban is posted in this channel for everyone to see, with the member's name and the reason. Who banned them isn't shown."),
+        h('div', { class: 'srv-inline-form' }, h('div', { class: 'grow', style: { minWidth: '160px' } }, pick), createBtn),
+        current ? null : h('div', { class: 'callout' }, icon('info'), h('div', null, 'Bans stay private until you pick a channel.')),
+        h('p', { class: 'srv-note' }, "Bans made here, by mods in the app and with /ban are posted. Bulk bans from Raid tools and bans made in Discord itself aren't."),
       );
     }
-    return h('div', { class: 'card' }, h('div', { class: 'card-head' }, icon('ban'), h('h3', null, 'Who sees bans'), current ? h('span', { class: 'badge coral' }, 'Public') : h('span', { class: 'badge' }, 'Private')), h('div', { class: 'stack' }, body));
+    return h(
+      'section',
+      { class: 'card' },
+      h('div', { class: 'card-head' }, h('h3', null, 'Who sees bans'), current ? h('span', { class: 'badge coral' }, icon('megaphone'), 'Public') : h('span', { class: 'badge' }, icon('lock'), 'Private')),
+      h('div', { class: 'stack' }, body),
+    );
   },
 
   // Bans (from Discord's ban list) and kicks (from the audit log), with a switch between them.
   removedCard(ctx) {
     const { srv } = ctx;
     const kicks = srv.modList === 'kicks';
-    const listHost = h('div', { class: 'list' });
+    const listHost = h('div');
     let query = '';
     const matches = (q, ...values) => !q || values.some((v) => v && String(v).toLowerCase().includes(q));
     const draw = () => {
       const error = kicks ? srv.kicksError : srv.bansError;
       const list = kicks ? srv.kicks : srv.bans;
-      if (error) return listHost.replaceChildren(h('div', { class: 'callout warn', style: { margin: '14px' } }, icon('alert'), h('div', null, error)));
-      if (!list) return listHost.replaceChildren(h('div', { class: 'loading-block', style: { padding: '14px' } }, h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' })));
+      if (error) return listHost.replaceChildren(h('div', { class: 'callout warn', style: { margin: '0 16px 16px' } }, icon('alert'), h('div', null, error)));
+      if (!list) return listHost.replaceChildren(srvSkeleton(4));
       const q = query.toLowerCase();
       const shown = kicks ? list.filter((k) => matches(q, k.user.username, k.user.global_name, k.user.id, k.reason)) : list.filter((b) => matches(q, b.user.username, b.user.global_name, b.user.id, b.reason));
       if (!shown.length) {
         const none = kicks ? ['No kicks', 'Nobody was kicked in the last 45 days (as far back as Discord keeps them).'] : ['No bans', 'Nobody is banned from this server.'];
-        return listHost.replaceChildren(h('div', { class: 'empty' }, icon('shield'), h('h3', null, list.length ? `No ${kicks ? 'kicks' : 'bans'} match` : none[0]), h('p', null, list.length ? '' : none[1])));
+        return listHost.replaceChildren(h('div', { class: 'empty' }, icon(list.length ? 'search' : 'shield'), h('h3', null, list.length ? `No ${kicks ? 'kicks' : 'bans'} match` : none[0]), list.length ? null : h('p', null, none[1])));
       }
-      const who = (u) => [h('img', { class: 'avatar', src: userAvatar(u, 64), width: 36, height: 36, alt: '', loading: 'lazy' }), h('div', { class: 'primary ellipsis' }, displayName(u), h('span', { class: 'subtle', style: { fontWeight: 400 } }, `  @${u.username}`))];
-      const copyId = (u) => h('button', { class: 'btn sm ghost', title: u.id, onclick: () => copyText(u.id, 'User ID copied') }, icon('copy'), 'Copy user ID');
+      const who = (u, sub, extra) =>
+        h(
+          'div',
+          { class: 'srv-who' },
+          h('img', { class: 'avatar', src: userAvatar(u, 64), width: 34, height: 34, alt: '', loading: 'lazy' }),
+          h('div', { class: 'srv-who-text' }, h('div', { class: 'srv-who-name' }, h('span', { class: 'ellipsis' }, displayName(u)), h('span', { class: 'srv-who-handle ellipsis' }, `@${u.username}`)), h('div', { class: 'srv-who-sub ellipsis', title: sub }, sub), extra),
+        );
+      const copyId = (u) => h('button', { class: 'icon-btn', title: `Copy user ID (${u.id})`, onclick: () => copyText(u.id, 'User ID copied') }, icon('copy'));
       listHost.replaceChildren(
         ...shown.slice(0, 300).map((item) => {
           if (!kicks) {
-            const [avatar, name] = who(item.user);
             return h(
               'div',
-              { class: 'list-row' },
-              avatar,
-              h('div', { class: 'grow', style: { minWidth: 0 } }, name, h('div', { class: 'secondary ellipsis' }, item.reason ? `Reason: ${item.reason}` : 'No reason given')),
-              copyId(item.user),
-              h('button', { class: 'btn sm', onclick: () => Mod.unban(ctx, item.user.id, displayName(item.user)) }, icon('unlock'), 'Unban'),
+              { class: 'srv-tr' },
+              who(item.user, item.reason ? `Reason: ${item.reason}` : 'No reason given'),
+              h('div', { class: 'srv-row-end' }, h('span', { class: 'srv-row-actions' }, copyId(item.user)), h('button', { class: 'btn sm', onclick: () => Mod.unban(ctx, item.user.id, displayName(item.user)) }, icon('unlock'), 'Unban')),
             );
           }
           // Through the bot (a slash command, the mod portal), the moderator is named in the reason.
           const { reason, by, via } = ModLog.parseAuditReason(item.reason);
           const kicker = by ? by.name : item.executor ? displayName(item.executor) : 'someone';
-          const [avatar, name] = who(item.user);
           return h(
             'div',
-            { class: 'list-row' },
-            avatar,
-            h(
-              'div',
-              { class: 'grow', style: { minWidth: 0 } },
-              name,
-              h('div', { class: 'secondary ellipsis' }, `Kicked by ${kicker}${via ? ` via ${via}` : ''} · ${fmtRelative(snowflakeDate(item.id))}`),
+            { class: 'srv-tr' },
+            who(
+              item.user,
+              `Kicked by ${kicker}${via ? ` via ${via}` : ''} · ${fmtRelative(snowflakeDate(item.id))}`,
               reason ? h('div', { class: 'audit-reason' }, h('span', { class: 'audit-reason-label' }, 'Reason'), h('span', null, reason)) : null,
             ),
-            copyId(item.user),
-            h('button', { class: 'btn sm', title: 'Ban them, for example if they come back', onclick: () => Mod.ban(ctx, item.user.id, displayName(item.user)) }, icon('ban'), 'Ban'),
+            h('div', { class: 'srv-row-end' }, h('span', { class: 'srv-row-actions' }, copyId(item.user)), h('button', { class: 'btn sm danger', title: 'Ban them, for example if they come back', onclick: () => Mod.ban(ctx, item.user.id, displayName(item.user)) }, icon('ban'), 'Ban')),
           );
         }),
+        shown.length > 300 ? h('p', { class: 'srv-foot-note' }, `Showing the first 300 of ${fmtNum(shown.length)}. Search to find someone.`) : null,
       );
     };
     draw();
@@ -1467,57 +1677,64 @@ const ModerationTab = {
       srv.modList = which;
       ctx.rerender();
     };
-    const count = (list) => (list ? ` (${list.length}${list.length === 100 && kicks ? '+' : ''})` : '');
+    const count = (list) => (list ? h('span', { class: 'srv-seg-count num' }, `${fmtNum(list.length)}${list.length === 100 && kicks ? '+' : ''}`) : null);
+    const reload = h('button', { class: 'icon-btn', title: kicks ? 'Load kicks again' : 'Load bans again', onclick: () => { if (kicks) { srv.kicks = null; srv.kicksError = null; ModerationTab.loadKicks(ctx); } else { srv.bans = null; srv.bansError = null; ModerationTab.loadBans(ctx); } ctx.rerender(); } }, icon('refresh'));
     return h(
-      'div',
-      { class: 'card flush' },
+      'section',
+      { class: 'srv-table srv-removed' },
       h(
         'div',
-        { class: 'card-head', style: { padding: '16px 16px 0' } },
-        h('div', { class: 'seg' }, h('button', { type: 'button', class: `seg-btn ${kicks ? '' : 'active'}`, onclick: () => show('bans') }, icon('ban'), `Bans${count(srv.bans)}`), h('button', { type: 'button', class: `seg-btn ${kicks ? 'active' : ''}`, onclick: () => show('kicks') }, icon('kick'), `Kicks${count(srv.kicks)}`)),
-        h('div', { class: 'grow' }),
-        h('button', { class: 'btn sm', onclick: () => { if (kicks) { srv.kicks = null; srv.kicksError = null; ModerationTab.loadKicks(ctx); } else { srv.bans = null; srv.bansError = null; ModerationTab.loadBans(ctx); } ctx.rerender(); } }, icon('refresh'), 'Reload'),
+        { class: 'srv-table-head' },
+        h(
+          'div',
+          { class: 'seg', role: 'tablist' },
+          h('button', { type: 'button', role: 'tab', 'aria-selected': String(!kicks), class: `seg-btn ${kicks ? '' : 'active'}`, onclick: () => show('bans') }, icon('ban'), 'Bans', count(srv.bans)),
+          h('button', { type: 'button', role: 'tab', 'aria-selected': String(kicks), class: `seg-btn ${kicks ? 'active' : ''}`, onclick: () => show('kicks') }, icon('kick'), 'Kicks', count(srv.kicks)),
+        ),
+        h('div', { class: 'srv-search grow' }, searchBox(kicks ? 'Search kicks by name, ID or reason…' : 'Search bans by name, ID or reason…', (q) => { query = q; draw(); })),
+        reload,
       ),
-      h('div', { style: { padding: '0 16px 12px' } }, searchBox(kicks ? 'Search kicks…' : 'Search bans…', (q) => { query = q; draw(); })),
-      kicks ? h('p', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)', margin: '-4px 16px 10px' } }, 'From the audit log, which Discord keeps for 45 days.') : null,
-      h('div', { style: { borderTop: '1px solid var(--border)' } }, listHost),
+      kicks ? h('p', { class: 'srv-table-note' }, icon('info'), 'From the audit log, which Discord keeps for 45 days.') : null,
+      listHost,
     );
   },
 
+  // A strip across the page: type any user ID and act on it.
   quickCard(ctx) {
-    const input = h('input', { class: 'input mono', placeholder: 'User ID' });
+    const input = h('input', { class: 'input mono', placeholder: 'User ID, e.g. 123456789012345678', 'aria-label': 'User ID' });
     const withId = (fn) => () => {
       const id = input.value.trim();
       if (!isSnowflake(id)) return toast('Enter a valid user ID first.', 'error');
       fn(id);
     };
     return h(
-      'div',
-      { class: 'card' },
-      h('div', { class: 'card-head' }, icon('hammer'), h('h3', null, 'Quick actions by ID')),
+      'section',
+      { class: 'srv-strip' },
       h(
         'div',
-        { class: 'stack' },
-        h('p', { class: 'muted', style: { fontSize: 'calc(13rem / 14)' } }, 'Works even for people who already left (ban) or when the members list is unavailable. Bans, kicks, timeouts and warnings are recorded as cases in #mod-cases.'),
-        input,
-        h(
-          'div',
-          { class: 'action-grid' },
-          h('button', { class: 'btn danger', onclick: withId((id) => Mod.ban(ctx, id, id)) }, icon('ban'), 'Ban'),
-          h('button', { class: 'btn danger', onclick: withId((id) => Mod.kick(ctx, id, id)) }, icon('kick'), 'Kick'),
-          h('button', { class: 'btn', onclick: withId((id) => Mod.timeout(ctx, id, id)) }, icon('clock'), 'Timeout'),
-          h('button', { class: 'btn', onclick: withId((id) => Mod.unban(ctx, id, id)) }, icon('unlock'), 'Unban'),
-          h('button', { class: 'btn', onclick: withId((id) => Mod.warn(ctx, id, id)) }, icon('alert'), 'Warn'),
-          h('button', { class: 'btn', onclick: withId((id) => Cases.showAll(ctx, id, id)) }, icon('list'), 'Cases'),
-        ),
+        { class: 'srv-strip-label' },
+        iconTile('hammer'),
+        h('div', { class: 'grow' }, h('b', null, 'Act on a user ID'), h('span', null, 'Works for people who already left, or when the member list is unavailable. Recorded as cases in #mod-cases.')),
+      ),
+      h('div', { class: 'srv-strip-form' }, input),
+      h(
+        'div',
+        { class: 'srv-strip-actions' },
+        h('button', { class: 'btn sm', onclick: withId((id) => Mod.warn(ctx, id, id)) }, icon('alert'), 'Warn'),
+        h('button', { class: 'btn sm', onclick: withId((id) => Mod.timeout(ctx, id, id)) }, icon('clock'), 'Timeout'),
+        h('button', { class: 'btn sm', onclick: withId((id) => Mod.unban(ctx, id, id)) }, icon('unlock'), 'Unban'),
+        h('button', { class: 'btn sm', onclick: withId((id) => Cases.showAll(ctx, id, id)) }, icon('list'), 'Cases'),
+        h('span', { class: 'srv-strip-sep' }),
+        h('button', { class: 'btn sm danger', onclick: withId((id) => Mod.kick(ctx, id, id)) }, icon('kick'), 'Kick'),
+        h('button', { class: 'btn sm danger', onclick: withId((id) => Mod.ban(ctx, id, id)) }, icon('ban'), 'Ban'),
       ),
     );
   },
 
   pruneCard(ctx) {
     const days = selectEl([['1', '1 day'], ['7', '7 days'], ['14', '14 days'], ['30', '30 days']], '30');
-    const result = h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, 'Removes members without roles who have not been active for the chosen time.');
-    const countBtn = h('button', { class: 'btn' }, icon('search'), 'Count');
+    const result = h('div', { class: 'srv-note' }, 'Kicks members with no roles who have not been active for the chosen time.');
+    const countBtn = h('button', { class: 'btn sm' }, icon('search'), 'Count');
     countBtn.addEventListener(
       'click',
       withBusy(countBtn, async () => {
@@ -1525,7 +1742,7 @@ const ModerationTab = {
         result.textContent = `${fmtNum(res.pruned)} member(s) would be removed.`;
       }),
     );
-    const pruneBtn = h('button', { class: 'btn danger' }, icon('eraser'), 'Prune');
+    const pruneBtn = h('button', { class: 'btn sm danger' }, icon('eraser'), 'Prune');
     pruneBtn.addEventListener(
       'click',
       withBusy(pruneBtn, async () => {
@@ -1536,7 +1753,12 @@ const ModerationTab = {
         toast(`Pruned ${fmtNum(res.pruned)} member(s)`);
       }),
     );
-    return h('div', { class: 'card' }, h('div', { class: 'card-head' }, icon('eraser'), h('h3', null, 'Prune inactive members')), h('div', { class: 'stack' }, days, result, h('div', { class: 'action-grid' }, countBtn, pruneBtn)));
+    return h(
+      'section',
+      { class: 'card srv-danger-card' },
+      h('div', { class: 'card-head' }, iconTile('eraser', 'danger'), h('h3', null, 'Prune inactive members')),
+      h('div', { class: 'stack', style: { gap: '10px' } }, result, h('div', { class: 'srv-inline-form' }, h('div', { class: 'grow', style: { minWidth: '110px' } }, days), countBtn, pruneBtn)),
+    );
   },
 };
 
@@ -1564,21 +1786,31 @@ const ChannelsTab = {
     return groups.filter((g) => g.category || g.channels.length);
   },
 
+  headActions(ctx) {
+    return ctx.mod ? [] : [h('button', { class: 'btn sm primary', onclick: () => ChannelsTab.create(ctx) }, icon('plus'), 'New channel')];
+  },
+
   render(ctx, el) {
     const { srv } = ctx;
+    if (!(srv.channelPicks instanceof Set)) srv.channelPicks = new Set();
     const picks = srv.channelPicks;
-    if (picks) for (const id of picks) if (!srv.channels.some((c) => c.id === id)) picks.delete(id);
-    const selected = picks ? null : srv.channels.find((c) => c.id === srv.selectedChannelId);
-    const isOn = (id) => (picks ? picks.has(id) : srv.selectedChannelId === id);
-    const select = (id) => {
-      if (!picks) srv.selectedChannelId = id;
-      else if (picks.has(id)) picks.delete(id);
+    for (const id of picks) if (!srv.channels.some((c) => c.id === id)) picks.delete(id);
+    const picking = picks.size > 0;
+    const collapsed = (srv.collapsedCats ||= new Set());
+    const selected = picking ? null : srv.channels.find((c) => c.id === srv.selectedChannelId);
+    const togglePick = (id) => {
+      if (picks.has(id)) picks.delete(id);
       else picks.add(id);
       ctx.rerender();
     };
+    // While some are picked, a click picks; otherwise it opens the channel's panel (a second click closes it).
+    const open = (id) => {
+      if (picks.size) return togglePick(id);
+      srv.selectedChannelId = srv.selectedChannelId === id ? null : id;
+      ctx.rerender();
+    };
     // Picking a category picks (or unpicks) its channels with it.
-    const selectCategory = (cat) => {
-      if (!picks) return select(cat.id);
+    const pickCategory = (cat) => {
       const on = !picks.has(cat.id);
       for (const c of [cat, ...srv.channels.filter((x) => x.parent_id === cat.id)]) {
         if (on) picks.add(c.id);
@@ -1586,7 +1818,7 @@ const ChannelsTab = {
       }
       ctx.rerender();
     };
-    const reload = h('button', { class: 'btn sm' }, icon('refresh'), 'Reload');
+    const reload = h('button', { class: 'btn sm ghost', title: 'Load the channels again from Discord' }, icon('refresh'), 'Reload');
     reload.addEventListener(
       'click',
       withBusy(reload, async () => {
@@ -1595,69 +1827,86 @@ const ChannelsTab = {
       }),
     );
 
-    const list = h(
-      'div',
-      { class: 'card flush', style: { paddingBottom: '8px' } },
-      ChannelsTab.groups(ctx).map((group) =>
-        h(
-          'div',
-          { class: 'channel-group' },
-          group.category
-            ? h(
-                'div',
-                { class: `channel-group-title ${isOn(group.category.id) ? 'selected' : ''}`, style: { cursor: 'pointer' }, onclick: () => selectCategory(group.category) },
-                picks ? Bulk.box(picks.has(group.category.id)) : icon('chevronDown'),
-                group.category.name,
-                ChannelsTab.isPrivate(ctx, group.category) ? icon('eyeOff') : null,
-              )
-            : null,
-          group.channels.map((ch) =>
-            h(
-              'div',
-              { class: `channel-row ${isOn(ch.id) ? 'selected' : ''}`, onclick: () => select(ch.id) },
-              picks ? Bulk.box(picks.has(ch.id)) : null,
-              icon(CHANNEL_ICON[ch.type] || 'hash', 'type'),
-              h('span', { class: 'ellipsis' }, ch.name),
-              h(
-                'span',
-                { class: 'badges' },
-                ChannelsTab.isLocked(ctx, ch) ? h('span', { class: 'badge coral' }, icon('lock'), 'Locked') : null,
-                ChannelsTab.isPrivate(ctx, ch) ? h('span', { class: 'badge peri' }, icon('eyeOff'), 'Private') : null,
-                ch.rate_limit_per_user ? h('span', { class: 'badge' }, icon('clock'), `${ch.rate_limit_per_user}s`) : null,
-                ch.nsfw ? h('span', { class: 'badge coral' }, '18+') : null,
-              ),
-            ),
+    const groups = ChannelsTab.groups(ctx);
+    const list = h('div', { class: `srv-chan-list ${picking ? 'picking' : ''}`, role: 'list' });
+    const draw = () => {
+      const q = (srv.channelQuery || '').trim().toLowerCase();
+      const match = (c) => !q || c.name.toLowerCase().includes(q) || c.id === q;
+      const parts = [];
+      for (const group of groups) {
+        const cat = group.category;
+        const catMatch = cat && q && match(cat);
+        const channels = catMatch ? group.channels : group.channels.filter(match);
+        if (q && !channels.length && !catMatch) continue;
+        const closed = !q && cat && collapsed.has(cat.id);
+        parts.push(
+          h(
+            'div',
+            { class: `srv-cat ${closed ? 'collapsed' : ''}` },
+            cat ? ChannelsTab.categoryHead(ctx, cat, group.channels.length, { picks, closed, open, pickCategory, toggle: () => { if (collapsed.has(cat.id)) collapsed.delete(cat.id); else collapsed.add(cat.id); draw(); } }) : null,
+            closed ? null : channels.map((ch) => ChannelsTab.channelRow(ctx, ch, { picks, open, togglePick })),
           ),
-        ),
-      ),
-    );
+        );
+      }
+      list.replaceChildren(...(parts.length ? parts : [h('div', { class: 'empty' }, icon(q ? 'search' : 'hash'), h('h3', null, q ? 'No channels match' : 'No channels yet'), q ? null : h('p', null, 'Make one with New channel, or lay out a whole server in Build & backups.'))]));
+    };
+    draw();
 
+    const cats = srv.channels.filter((c) => c.type === 4);
+    const allClosed = cats.length > 0 && cats.every((c) => collapsed.has(c.id));
+    const foldBtn = cats.length
+      ? h('button', { class: 'icon-btn', title: allClosed ? 'Open every category' : 'Fold every category', onclick: () => { if (allClosed) collapsed.clear(); else for (const c of cats) collapsed.add(c.id); ctx.rerender(); } }, icon(allClosed ? 'chevronsUpDown' : 'layers'))
+      : null;
+
+    const panel = picking ? ChannelsTab.bulkPanel(ctx, picks) : selected ? ChannelsTab.panel(ctx, selected) : null;
+    if (!panel) srv.panelKey = null;
     el.append(
       h(
         'div',
-        { class: 'toolbar' },
-        h('span', { class: 'muted' }, `${srv.channels.filter((c) => c.type !== 4).length} channels in ${srv.channels.filter((c) => c.type === 4).length} categories`),
+        { class: 'srv-toolbar' },
+        h('div', { class: 'srv-search' }, searchBox('Find a channel…', (q) => { srv.channelQuery = q; draw(); }, srv.channelQuery || '')),
+        h('span', { class: 'srv-count' }, h('b', { class: 'num' }, fmtNum(srv.channels.length - cats.length)), ` channels in `, h('b', { class: 'num' }, fmtNum(cats.length)), cats.length === 1 ? ' category' : ' categories'),
         h('div', { class: 'grow' }),
-        pickToggle(picks, ctx.mod ? 'Pick several channels to lock or set slowmode on at once' : 'Pick several channels to clone, move, lock or delete at once', () => {
-          srv.channelPicks = picks ? null : new Set();
-          ctx.rerender();
-        }),
-        ctx.mod ? null : h('button', { class: 'btn sm teal', onclick: () => ChannelsTab.create(ctx) }, icon('plus'), 'New channel'),
+        foldBtn,
         reload,
       ),
+      panel ? h('div', { class: 'srv-with-panel' }, list, panel) : list,
+      panel ? null : h('p', { class: 'srv-hint' }, icon('info'), ctx.mod ? 'Click a channel to lock it, set slowmode or purge messages. Tick several to lock them or set slowmode at once.' : 'Click a channel to manage it. Tick several (or a whole category) to lock, move, clone or delete them at once.'),
+    );
+  },
+
+  categoryHead(ctx, cat, count, { picks, closed, open, pickCategory, toggle }) {
+    const { srv } = ctx;
+    const on = picks.has(cat.id);
+    return h(
+      'div',
+      { class: `srv-cat-head ${on ? 'picked' : ''} ${!picks.size && srv.selectedChannelId === cat.id ? 'selected' : ''}` },
+      pickBox(on, () => pickCategory(cat), { title: `Select ${cat.name} and its channels` }),
+      h('button', { class: 'srv-cat-toggle', title: closed ? 'Open' : 'Fold', 'aria-expanded': String(!closed), onclick: toggle }, icon('chevronDown')),
+      h('button', { class: 'srv-cat-name', title: cat.name, onclick: () => (picks.size ? pickCategory(cat) : open(cat.id)) }, h('span', { class: 'ellipsis' }, cat.name)),
+      ChannelsTab.isPrivate(ctx, cat) ? h('span', { class: 'srv-cat-flag', title: 'Private category' }, icon('eyeOff')) : null,
+      h('span', { class: 'srv-cat-count num' }, count),
+    );
+  },
+
+  channelRow(ctx, ch, { picks, open, togglePick }) {
+    const { srv } = ctx;
+    const picked = picks.has(ch.id);
+    const selected = !picks.size && srv.selectedChannelId === ch.id;
+    return h(
+      'div',
+      { class: `srv-chan ${picked ? 'picked' : ''} ${selected ? 'selected' : ''}`, role: 'listitem', tabindex: 0, onclick: () => open(ch.id), onkeydown: rowKeys },
+      pickBox(picked, () => togglePick(ch.id), { title: `Select #${ch.name}` }),
+      h('span', { class: 'srv-chan-icon', title: CHANNEL_LABEL[ch.type] || 'Channel' }, icon(CHANNEL_ICON[ch.type] || 'hash')),
+      h('span', { class: 'srv-chan-name ellipsis', title: ch.name }, ch.name),
+      ch.topic ? h('span', { class: 'srv-chan-topic ellipsis', title: ch.topic }, ch.topic) : h('span', { class: 'grow' }),
       h(
-        'div',
-        { class: 'split', style: { gridTemplateColumns: 'minmax(0,1fr) 400px' } },
-        list,
-        h(
-          'div',
-          { class: 'sticky' },
-          picks
-            ? ChannelsTab.bulkPanel(ctx, picks)
-            : selected
-              ? ChannelsTab.panel(ctx, selected)
-              : h('div', { class: 'card empty' }, icon('hash'), h('h3', null, 'Pick a channel'), h('p', null, 'Send messages, purge, lock, set slowmode, rename or delete. To do something to several at once, press Select.')),
-        ),
+        'span',
+        { class: 'srv-chan-badges' },
+        ChannelsTab.isLocked(ctx, ch) ? h('span', { class: 'badge coral' }, icon('lock'), 'Locked') : null,
+        ChannelsTab.isPrivate(ctx, ch) ? h('span', { class: 'badge peri' }, icon('eyeOff'), 'Private') : null,
+        ch.rate_limit_per_user ? h('span', { class: 'badge', title: 'Slowmode' }, icon('clock'), `${ch.rate_limit_per_user}s`) : null,
+        ch.nsfw ? h('span', { class: 'badge coral' }, '18+') : null,
       ),
     );
   },
@@ -1667,7 +1916,6 @@ const ChannelsTab = {
     const { srv } = ctx;
     const picked = srv.channels.filter((c) => picks.has(c.id));
     const channels = picked.filter((c) => c.type !== 4);
-    const categories = picked.filter((c) => c.type === 4);
     const all = srv.channels.map((c) => c.id);
     const action = (label, ic, cls, run, disabled = false) => {
       const btn = h('button', { class: `btn sm ${cls}`, disabled }, icon(ic), label);
@@ -1675,40 +1923,53 @@ const ChannelsTab = {
       return btn;
     };
     const sections = [];
-    const section = (label, hint, ...controls) => h('div', { class: 'stack', style: { gap: '8px' } }, h('div', null, h('div', { class: 'label' }, label), hint ? h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, hint) : null), h('div', { class: 'row wrap' }, controls));
+    const row = (...controls) => h('div', { class: 'srv-inline-form' }, controls);
 
     sections.push(
-      section(
+      panelSec(
         'Lock',
         'Stops @everyone sending messages (or joining voice). The bot tells members in each channel.',
-        action('Lock', 'lock', '', () => ChannelsTab.bulkLock(ctx, channels, true), !channels.length),
-        action('Unlock', 'unlock', 'teal', () => ChannelsTab.bulkLock(ctx, channels, false), !channels.length),
+        row(action('Lock', 'lock', '', () => ChannelsTab.bulkLock(ctx, channels, true), !channels.length), action('Unlock', 'unlock', '', () => ChannelsTab.bulkLock(ctx, channels, false), !channels.length)),
       ),
     );
     const slowable = channels.filter((c) => [0, 15].includes(c.type));
     const slow = selectEl(SLOWMODE_OPTIONS, '0');
-    sections.push(section('Slowmode', slowable.length ? `For the ${slowable.length} text and forum channel${slowable.length === 1 ? '' : 's'} picked.` : 'Pick text or forum channels.', h('div', { style: { width: '120px' } }, slow), action('Set', 'clock', '', () => ChannelsTab.bulkSlowmode(ctx, slowable, Number(slow.value)), !slowable.length)));
+    sections.push(
+      panelSec(
+        'Slowmode',
+        slowable.length ? `For the ${slowable.length} text and forum channel${slowable.length === 1 ? '' : 's'} picked.` : 'Pick text or forum channels.',
+        row(h('div', { class: 'grow', style: { minWidth: '110px' } }, slow), action('Set', 'clock', '', () => ChannelsTab.bulkSlowmode(ctx, slowable, Number(slow.value)), !slowable.length)),
+      ),
+    );
 
     if (!ctx.mod) {
       const others = srv.channels.filter((c) => c.type === 4 && !picks.has(c.id)).sort((a, b) => a.position - b.position);
       const parent = selectEl([['', 'No category'], ...others.map((c) => [c.id, c.name])], '');
-      sections.push(section('Move', 'Into a category, keeping their permissions.', h('div', { class: 'grow', style: { minWidth: '140px' } }, parent), action('Move', 'folder', '', () => ChannelsTab.bulkMove(ctx, channels, parent.value), !channels.length)));
-      sections.push(section('Clone', 'Copies each one with its settings and permissions. A picked category is copied with the picked channels in it.', action('Clone', 'copy', '', () => ChannelsTab.bulkClone(ctx, picks), !picked.length)));
-      sections.push(h('div', { class: 'row', style: { justifyContent: 'flex-end' } }, action(`Delete ${picked.length || ''}`.trim(), 'trash', 'danger', () => ChannelsTab.bulkDelete(ctx, picks), !picked.length)));
+      sections.push(panelSec('Move', 'Into a category, keeping their permissions.', row(h('div', { class: 'grow', style: { minWidth: '140px' } }, parent), action('Move', 'folder', '', () => ChannelsTab.bulkMove(ctx, channels, parent.value), !channels.length))));
+      sections.push(panelSec('Clone', 'Copies each one with its settings and permissions. A picked category is copied with the picked channels in it.', row(action('Clone', 'copy', '', () => ChannelsTab.bulkClone(ctx, picks), !picked.length))));
+      sections.push(
+        h(
+          'section',
+          { class: 'srv-panel-sec danger' },
+          h('div', { class: 'srv-sec-title' }, 'Delete'),
+          h('p', { class: 'srv-sec-hint' }, 'Deleting a channel deletes its messages too. This cannot be undone.'),
+          row(action(`Delete ${ChannelsTab.count(picked) || ''}`.trim(), 'trash', 'danger', () => ChannelsTab.bulkDelete(ctx, picks), !picked.length)),
+        ),
+      );
     }
 
-    return h(
-      'div',
-      { class: 'card' },
-      h('div', { class: 'card-head' }, icon('select'), h('h3', { class: 'grow' }, picked.length ? `${ChannelsTab.count(picked)} picked` : 'Pick channels')),
+    return sidePanel(
+      srv,
+      'c:bulk',
+      'Selected channels',
+      panelHead(iconTile('select'), picked.length ? `${ChannelsTab.count(picked)} picked` : 'Pick channels', 'Click more channels to add them. A category brings its channels.', () => { picks.clear(); ctx.rerender(); }),
       h(
         'div',
-        { class: 'row wrap', style: { marginTop: '-6px', marginBottom: '14px' } },
-        h('span', { class: 'subtle grow', style: { fontSize: 'calc(12rem / 14)' } }, 'Click channels on the left to pick them. Picking a category picks its channels too.'),
+        { class: 'srv-panel-badges' },
         h('button', { class: 'btn sm ghost', disabled: all.every((id) => picks.has(id)), onclick: () => { for (const id of all) picks.add(id); ctx.rerender(); } }, 'Select all'),
-        picks.size ? h('button', { class: 'btn sm ghost', onclick: () => { picks.clear(); ctx.rerender(); } }, 'Clear') : null,
+        h('button', { class: 'btn sm ghost', onclick: () => { picks.clear(); ctx.rerender(); } }, icon('x'), 'Clear'),
       ),
-      h('div', { class: 'stack', style: { gap: '18px' } }, sections.flatMap((s, i) => (i ? [h('div', { style: { height: '1px', background: 'var(--border)' } }), s] : [s]))),
+      sections,
     );
   },
 
@@ -1809,7 +2070,7 @@ const ChannelsTab = {
 
     if (textLike && !ctx.mod) {
       const msg = h('textarea', { class: 'textarea', placeholder: `Message #${ch.name}`, maxlength: 2000 });
-      const sendBtn = h('button', { class: 'btn primary' }, icon('send'), 'Send');
+      const sendBtn = h('button', { class: 'btn sm primary' }, icon('send'), 'Send');
       sendBtn.addEventListener(
         'click',
         withBusy(sendBtn, async () => {
@@ -1819,12 +2080,12 @@ const ChannelsTab = {
           toast(`Sent to #${ch.name}`);
         }),
       );
-      sections.push(h('div', { class: 'stack', style: { gap: '8px' } }, h('div', { class: 'label' }, 'Send a message as the bot'), msg, h('div', { class: 'row', style: { justifyContent: 'flex-end' } }, sendBtn)));
+      sections.push(panelSec('Send a message as the bot', null, msg, h('div', { class: 'srv-inline-form end' }, sendBtn)));
     }
 
     if (purgeable) {
-      const count = h('input', { class: 'input', type: 'number', min: 1, max: 1000, value: '50', style: { width: '110px' } });
-      const purgeBtn = h('button', { class: 'btn danger' }, icon('eraser'), 'Purge');
+      const count = h('input', { class: 'input', type: 'number', min: 1, max: 1000, value: '50', style: { width: '96px' }, 'aria-label': 'How many messages' });
+      const purgeBtn = h('button', { class: 'btn sm danger' }, icon('eraser'), 'Purge');
       purgeBtn.addEventListener(
         'click',
         withBusy(purgeBtn, async () => {
@@ -1834,11 +2095,11 @@ const ChannelsTab = {
           toast(`Deleted ${res.deleted} message(s)${res.skipped ? `, skipped ${res.skipped}` : ''}`);
         }),
       );
-      sections.push(h('div', { class: 'stack', style: { gap: '8px' } }, h('div', { class: 'label' }, 'Purge recent messages'), h('div', { class: 'row' }, count, h('span', { class: 'subtle grow', style: { fontSize: 'calc(12rem / 14)' } }, 'max 1000'), purgeBtn)));
+      sections.push(panelSec('Purge recent messages', 'Up to 1000. Pinned messages and anything older than 14 days are skipped.', h('div', { class: 'srv-inline-form' }, count, h('span', { class: 'grow' }), purgeBtn)));
     }
 
     if (ch.type !== 4) {
-      const lockBtn = h('button', { class: `btn ${locked ? 'teal' : ''}` }, icon(locked ? 'unlock' : 'lock'), locked ? 'Unlock channel' : 'Lock channel');
+      const lockBtn = h('button', { class: `btn sm ${locked ? 'primary' : ''}` }, icon(locked ? 'unlock' : 'lock'), locked ? 'Unlock' : 'Lock');
       lockBtn.addEventListener(
         'click',
         withBusy(lockBtn, async () => {
@@ -1847,8 +2108,18 @@ const ChannelsTab = {
           ctx.rerender();
         }),
       );
-      const row = [h('div', { class: 'grow' }, h('div', { class: 'label' }, 'Lock'), h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, `${isVoice(ch.type) ? 'Stops @everyone joining.' : 'Stops @everyone sending messages.'} The bot tells members in the channel, with the reason above.`)), lockBtn];
-      sections.push(h('div', { class: 'row' }, row));
+      sections.push(
+        h(
+          'section',
+          { class: 'srv-panel-sec' },
+          h(
+            'div',
+            { class: 'srv-setting' },
+            h('div', { class: 'grow' }, h('b', null, locked ? 'Locked' : 'Lock'), h('small', null, locked ? `@everyone can't ${isVoice(ch.type) ? 'join' : 'send messages'} here.` : `${isVoice(ch.type) ? 'Stops @everyone joining.' : 'Stops @everyone sending messages.'} The bot tells members in the channel.`)),
+            lockBtn,
+          ),
+        ),
+      );
     }
 
     if ([0, 15].includes(ch.type)) {
@@ -1861,50 +2132,51 @@ const ChannelsTab = {
           toastError(err);
         }
       });
-      sections.push(h('div', { class: 'row' }, h('div', { class: 'grow label' }, 'Slowmode'), h('div', { style: { width: '120px' } }, slow)));
+      sections.push(h('section', { class: 'srv-panel-sec' }, h('div', { class: 'srv-setting' }, h('div', { class: 'grow' }, h('b', null, 'Slowmode'), h('small', null, 'How long members wait between messages.')), h('div', { style: { width: '104px', flexShrink: 0 } }, slow))));
     }
 
     // Renaming and deleting channels stay with the owner.
     if (!ctx.mod) sections.push(...ChannelsTab.ownerSections(ctx, ch, reason));
-    let deleteBtn = null;
     if (!ctx.mod) {
-      deleteBtn = h('button', { class: 'btn sm danger', title: `Delete this ${ch.type === 4 ? 'category' : 'channel'}` }, icon('trash'), 'Delete');
+      const kind = ch.type === 4 ? 'category' : 'channel';
+      const deleteBtn = h('button', { class: 'btn sm danger', title: `Delete this ${kind}` }, icon('trash'), `Delete ${kind}`);
       deleteBtn.addEventListener('click', withBusy(deleteBtn, () => ChannelsTab.remove(ctx, ch)));
+      sections.push(h('section', { class: 'srv-panel-sec danger' }, h('div', { class: 'srv-sec-title' }, 'Delete'), h('p', { class: 'srv-sec-hint' }, ch.type === 4 ? 'Its channels stay, outside any category.' : 'Its messages go with it. This cannot be undone.'), h('div', { class: 'srv-inline-form' }, deleteBtn)));
     }
 
-    return h(
-      'div',
-      { class: 'card' },
-      h(
-        'div',
-        { class: 'card-head' },
-        icon(CHANNEL_ICON[ch.type] || 'hash'),
-        h('h3', { class: 'ellipsis' }, ch.name),
-        h('span', { class: 'badge' }, CHANNEL_LABEL[ch.type] || 'Channel'),
-        deleteBtn,
+    const overrides = ch.permission_overwrites?.length || 0;
+    const state = [ChannelsTab.isPrivate(ctx, ch) ? 'Private' : null, ChannelsTab.isLocked(ctx, ch) ? 'Locked' : null].filter(Boolean).join(' · ');
+    return sidePanel(
+      ctx.srv,
+      `c:${ch.id}`,
+      `${ch.name}, channel details`,
+      panelHead(
+        iconTile(CHANNEL_ICON[ch.type] || 'hash', ch.type === 4 ? 'mid' : ''),
+        ch.name,
+        h('span', { class: 'srv-panel-sub-row' }, CHANNEL_LABEL[ch.type] || 'Channel', h('button', { class: 'srv-copy mono', title: 'Copy channel ID', onclick: () => copyText(ch.id, 'Channel ID copied') }, ch.id, icon('copy'))),
+        () => { ctx.srv.selectedChannelId = null; ctx.rerender(); },
       ),
       h(
-        'div',
-        { class: 'row', style: { marginTop: '-6px', marginBottom: '14px' } },
-        h('span', { class: 'mono subtle grow', style: { cursor: 'pointer' }, onclick: () => copyText(ch.id, 'Channel ID copied') }, ch.id),
+        'section',
+        { class: 'srv-panel-sec' },
         h(
           'button',
-          { class: 'btn sm', onclick: () => ChannelPerms.open(ctx, ch), title: 'See every role and member override on this channel' },
-          icon('shield'),
-          `Permissions${ch.permission_overwrites?.length ? ` · ${ch.permission_overwrites.length}` : ''}`,
+          { class: 'srv-link-row', onclick: () => ChannelPerms.open(ctx, ch), title: 'See every role and member override on this channel' },
+          iconTile('shield', 'mid'),
+          h('span', { class: 'grow' }, h('b', null, 'Permissions'), h('small', null, `${overrides ? `${overrides} override${overrides === 1 ? '' : 's'}` : 'No overrides'}${state ? ` · ${state}` : ''}`)),
+          icon('chevronRight'),
         ),
       ),
-      sections.length
-        ? h('div', { class: 'stack', style: { gap: '18px' } }, sections.flatMap((s, i) => (i ? [h('div', { style: { height: '1px', background: 'var(--border)' } }), s] : [s])))
-        : h('p', { class: 'subtle' }, 'Nothing to moderate on a category.'),
+      ch.topic && ctx.mod ? panelSec('Topic', null, h('p', { class: 'srv-topic' }, ch.topic)) : null,
+      sections.length ? sections : panelSec(null, null, h('p', { class: 'srv-note' }, 'Nothing to moderate on a category.')),
     );
   },
 
   ownerSections(ctx, ch, reason) {
     const sections = [];
-    const nameInput = h('input', { class: 'input', value: ch.name, maxlength: 100 });
-    const topicInput = !isVoice(ch.type) && ch.type !== 4 ? h('input', { class: 'input', value: ch.topic || '', placeholder: 'Topic', maxlength: 1024 }) : null;
-    const saveBtn = h('button', { class: 'btn' }, icon('save'), 'Save');
+    const nameInput = h('input', { class: 'input', value: ch.name, maxlength: 100, 'aria-label': 'Name' });
+    const topicInput = !isVoice(ch.type) && ch.type !== 4 ? h('input', { class: 'input', value: ch.topic || '', placeholder: 'Topic', maxlength: 1024, 'aria-label': 'Topic' }) : null;
+    const saveBtn = h('button', { class: 'btn sm' }, icon('save'), 'Save');
     saveBtn.addEventListener(
       'click',
       withBusy(saveBtn, async () => {
@@ -1915,7 +2187,7 @@ const ChannelsTab = {
         ctx.rerender();
       }),
     );
-    sections.push(h('div', { class: 'stack', style: { gap: '8px' } }, h('div', { class: 'label' }, 'Edit'), nameInput, topicInput, h('div', { class: 'row', style: { justifyContent: 'flex-end' } }, saveBtn)));
+    sections.push(panelSec(topicInput ? 'Name and topic' : 'Name', null, nameInput, topicInput, h('div', { class: 'srv-inline-form end' }, saveBtn)));
     return sections;
   },
 
@@ -2035,40 +2307,54 @@ const AuditTab = {
     const { srv } = ctx;
     if (!srv.audit && !srv.auditLoading && !srv.auditError) AuditTab.load(ctx);
     srv.auditFilter ??= '';
-    const reload = h('button', { class: 'btn sm' }, icon('refresh'), 'Reload');
+    const reload = h('button', { class: 'icon-btn', title: 'Load the audit log again' }, icon('refresh'));
     reload.addEventListener('click', () => {
       srv.audit = null;
       AuditTab.load(ctx);
       ctx.rerender();
     });
     if (!ctx.mod) el.append(ServerLogs.card(ctx));
-    el.append(
-      h('div', { class: 'section-title', style: { marginTop: 0 } }, h('h2', null, 'Audit log'), h('span', { class: 'subtle' }, "Discord's own record of changes")),
-      h(
-        'div',
-        { class: 'toolbar' },
-        h('div', { style: { width: '240px' } }, selectEl(AUDIT_FILTERS, srv.auditFilter, (v) => { srv.auditFilter = v; ctx.rerender(); })),
-        h('div', { class: 'grow' }),
-        reload,
+    const short = { '': 'All', moderation: 'Moderation', channels: 'Channels', roles: 'Roles', messages: 'Messages' };
+    const filters = h(
+      'div',
+      { class: 'seg', role: 'radiogroup', 'aria-label': 'Show' },
+      AUDIT_FILTERS.map(([value, label]) =>
+        h('button', { type: 'button', role: 'radio', 'aria-checked': String(srv.auditFilter === value), class: `seg-btn ${srv.auditFilter === value ? 'active' : ''}`, title: label, onclick: () => { srv.auditFilter = value; ctx.rerender(); } }, short[value] ?? label),
       ),
     );
-    if (srv.auditError) return el.append(h('div', { class: 'callout warn' }, icon('alert'), h('div', null, h('b', null, 'Could not load the audit log. '), srv.auditError, ' The bot needs the View Audit Log permission.')));
-    if (!srv.audit) return el.append(h('div', { class: 'loading-block' }, [1, 2, 3, 4, 5].map(() => h('div', { class: 'skeleton' }))));
+    const card = h(
+      'section',
+      { class: 'srv-table srv-audit-log' },
+      h('div', { class: 'srv-table-head' }, h('div', { class: 'grow' }, h('h3', null, 'Audit log'), h('p', { class: 'srv-table-sub' }, "Discord's own record of changes, newest first.")), filters, reload),
+    );
+    el.append(card);
+    if (srv.auditError) return card.append(h('div', { class: 'callout warn', style: { margin: '0 16px 16px' } }, icon('alert'), h('div', null, h('b', null, 'Could not load the audit log. '), srv.auditError, ' The bot needs the View Audit Log permission.')));
+    if (!srv.audit) return card.append(srvSkeleton(6));
 
     const group = AUDIT_GROUPS[srv.auditFilter];
     const entries = srv.audit.entries.filter((e) => !group || group.includes(e.action_type));
-    el.append(
-      h(
-        'div',
-        { class: 'card flush' },
-        entries.length
-          ? h('div', { class: 'list' }, entries.map((e) => AuditTab.row(ctx, e)))
-          : h('div', { class: 'empty' }, icon('list'), h('h3', null, 'Nothing here yet')),
-        srv.audit.more
-          ? h('div', { class: 'more-row' }, h('button', { class: 'btn sm', disabled: srv.auditLoading, onclick: () => AuditTab.load(ctx, srv.audit.entries[srv.audit.entries.length - 1].id) }, 'Load older entries'))
-          : null,
-      ),
-    );
+    if (!entries.length) card.append(h('div', { class: 'empty' }, icon('list'), h('h3', null, 'Nothing here yet'), h('p', null, srv.auditFilter ? 'Nothing of this kind in what has been loaded so far.' : 'Changes made in the server show up here.')));
+    // Grouped by day, with the day as a heading that stays in view while you scroll.
+    let day = null;
+    for (const e of entries) {
+      const when = snowflakeDate(e.id);
+      const key = when.toDateString();
+      if (key !== day) {
+        day = key;
+        card.append(h('div', { class: 'srv-day' }, AuditTab.dayLabel(when)));
+      }
+      card.append(AuditTab.row(ctx, e));
+    }
+    if (srv.audit.more) card.append(h('div', { class: 'srv-more' }, h('button', { class: 'btn sm', disabled: srv.auditLoading, onclick: () => AuditTab.load(ctx, srv.audit.entries[srv.audit.entries.length - 1].id) }, icon('history'), 'Load older entries')));
+  },
+
+  // "Today", "Yesterday", or the date.
+  dayLabel(date) {
+    const today = new Date();
+    const yesterday = new Date(Date.now() - 86400000);
+    if (date.toDateString() === today.toDateString()) return 'Today';
+    if (date.toDateString() === yesterday.toDateString()) return 'Yesterday';
+    return date.toLocaleDateString(undefined, { weekday: 'long', month: 'long', day: 'numeric', ...(date.getFullYear() === today.getFullYear() ? {} : { year: 'numeric' }) });
   },
 
   targetName(ctx, e) {
@@ -2110,14 +2396,14 @@ const AuditTab = {
     const when = snowflakeDate(e.id);
     return h(
       'div',
-      { class: 'list-row audit-row' },
-      h('div', { class: `icon ${coral ? 'coral' : teal ? 'teal' : ''}` }, icon(ic)),
+      { class: 'srv-audit' },
+      iconTile(ic, coral ? 'danger' : teal ? 'ok' : 'mid'),
       h(
         'div',
-        { class: 'grow', style: { minWidth: 0 } },
+        { class: 'srv-audit-text' },
         h(
           'div',
-          { class: 'ellipsis' },
+          null,
           h('b', null, actor),
           ` ${action} `,
           h('b', null, AuditTab.targetName(ctx, e)),
@@ -2125,7 +2411,7 @@ const AuditTab = {
         ),
         reason ? h('div', { class: 'audit-reason' }, h('span', { class: 'audit-reason-label' }, 'Reason'), h('span', null, reason)) : null,
       ),
-      h('span', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)', whiteSpace: 'nowrap' }, title: when.toLocaleString() }, fmtRelative(when)),
+      h('time', { class: 'srv-audit-time', datetime: when.toISOString(), title: `${when.toLocaleString()} (${fmtRelative(when)})` }, when.toLocaleTimeString(undefined, { hour: '2-digit', minute: '2-digit' })),
     );
   },
 };

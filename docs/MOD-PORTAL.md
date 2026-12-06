@@ -97,7 +97,7 @@ https://discord-mod-portal-abcd.onrender.com/auth/callback
 
 ### 5. Give your mods the app
 
-Mods download the regular app from the [latest release](https://github.com/Pixelplayz2215/discord-server-builder/releases/latest). They choose **Sign in with Discord** on the Home page and paste **your** portal URL, then see every server your bot is in where they are a mod.
+Mods download the regular app from the [latest release](https://github.com/Pixelplayz2215/discord-server-builder/releases/latest). They choose **Sign in with Discord** on Bots & setup and paste **your** portal URL, then see every server your bot is in where they are a mod.
 
 To save them the pasting, you can build a private `mod-view` exe with your address already filled in. In your fork, create `mod-view.json` containing `{ "portalUrl": "https://your-mod-portal.onrender.com" }`. Then run `npm install` and `npm run dist:mod` on a Windows PC with Node.js installed. You'll find it at `dist/mod-view.exe`. `mod-view.json` is ignored by git, so your address stays private. Share the exe with your mods directly.
 
@@ -120,6 +120,8 @@ Mods who don't use the app can moderate right in Discord. Your portal answers th
 | `/poll message emoji1 option1 emoji2 option2 [emoji3 option3] [emoji4 option4]` | Anyone who can post polls in the channel | Posts a poll members vote on by reacting. The emoji boxes suggest the server's own emojis and standard ones as you type |
 | `/announce text [title] [ping] [field1_title field1_text] [field2_title field2_text] [side_by_side]` | Manage Messages | Posts an announcement card here, like one from the app's Announcements page |
 | `/giveaway prize ends_in [winners] [text] [emoji] [role] [ping] [fields…] [side_by_side]` | Manage Messages | Starts a giveaway here, "Ran by" whoever ran it. `ends_in` is how long members can enter, like `30m`, `2h`, `1d 12h` or `1w` (up to 60 days). Needs Run 24/7 for the server |
+| `/rank [member]` | Everyone | Shows your level, XP to the next level and rank, or another member's. Needs Run 24/7 and Level up on for the server |
+| `/leaderboard` | Everyone | Shows the 10 members with the most XP, and your own place |
 | `/reactionroles message emoji1 role1 [text1] … [emoji8 role8 text8]` | Manage Roles | Posts reaction roles here, up to 8 roles. Only roles below your own highest role and the bot's. Needs Run 24/7 for the server |
 
 - **Community commands.** `/announce`, `/giveaway` and `/reactionroles` post the same cards as the app, kept simple (no link buttons or author pictures). Pinging @everyone, or a role members can't mention, needs Mention Everyone. Command boxes are one line, so type `\n` for a new line. Giveaways and reaction roles made this way are handed to 24/7 (section 9), which draws the winners and hands out the roles around the clock, and they show up on the app's **Giveaways** and **Reaction roles** pages, where they can be changed like any other. Without 24/7 on for the server, the command says so and posts nothing. The bot needs View Channel, Send Messages, Embed Links, Add Reactions and Read Message History in the channel, and Manage Roles with its role above the roles it hands out.
@@ -153,17 +155,17 @@ With slash commands on, your portal also answers the **Verify** button from the 
 With slash commands on, your portal can also run your community features around the clock, so they keep going when your PC is off: welcome & goodbye cards, auto roles, reaction roles, poll bars, server logs, server stats, scheduled announcements, giveaways and YouTube alerts.
 
 1. **Update first.** If your portal was set up before 24/7 existed, open your fork on GitHub, press **Sync fork**, and wait for Render to finish deploying. Nothing else changes on Render.
-2. **Turn it on.** In the app, go to the Home page → **Run 24/7** and press **Turn on 24/7**. The app checks your portal is up to date and runs this bot, saves each server's settings for it, and stops running those features itself.
-3. **Keep setting things up in the app.** Changes you make are saved for the portal within a few seconds. The Home page shows whether the portal is running, when each server's settings were saved, any problems, and what the portal did for each server while the app was closed.
+2. **Turn it on.** In the app, go to Bots & setup → **Run 24/7** and press **Turn on 24/7**. The app checks your portal is up to date and runs this bot, saves each server's settings for it, and stops running those features itself.
+3. **Keep setting things up in the app.** Changes you make are saved for the portal within a few seconds. The Bots & setup page shows whether the portal is running, when each server's settings were saved, any problems, and what the portal did for each server while the app was closed.
 
 How it works:
 
 - **#bot-settings.** Each server with something set up gets a private #bot-settings channel. Only the bot can see it (server admins can see it exists). The settings and pictures there are what the portal reads, and the settings are encrypted with a key made from your bot token, so nobody else can read them. Please leave the channel there; the bot needs Manage Channels to make it.
-- **What it did.** The portal saves back what it did there too (votes, posts sent, videos seen, and running totals of the welcomes, roles, votes, announcements, giveaways, YouTube posts and log entries it handled), so a restart or deploy picks up where it left off. The app reads it every minute and shows it on its pages, and the Home page sums up what happened while the app was closed.
+- **What it did.** The portal saves back what it did there too (votes, posts sent, videos seen, and running totals of the welcomes, roles, votes, announcements, giveaways, YouTube posts and log entries it handled), so a restart or deploy picks up where it left off. The app reads it every minute and shows it on its pages, and Bots & setup sums up what happened while the app was closed.
 - **Staying awake.** While 24/7 is on, the portal visits its own `/health` page every 10 minutes so Render's free plan doesn't put it to sleep. That uses Render's free instance hours: 750 a month, enough for one service running all month. Other free services in the same Render workspace share those hours; if they run out, Render pauses your free services until the next month.
 - **Still in the app.** Twitch alerts and automatic backups need the app running. **Send now**, **Give to existing members** and setting things up all work from the app as before.
 - **Welcome cards.** The portal draws cards with the same code as the app. Fonts only Windows has (Segoe UI, Arial Black, Georgia, Impact, Comic Sans, Consolas) are drawn with Poppins there.
-- **Turning it off.** Press **Turn off** on the Home page: the app keeps what the portal did and runs the features again itself.
+- **Turning it off.** Press **Turn off** on Bots & setup: the app keeps what the portal did and runs the features again itself.
 
 ### 10. Pixel's Sysbot (optional)
 
@@ -183,7 +185,7 @@ The Sysbot then checks in every 30 seconds. When the check-ins stop for 3 minute
 One portal can run several of your bots, each with its own slash commands, ticket and Verify buttons, and 24/7, all on the same free Render service:
 
 1. In Render, open your portal's **Environment** and add each extra bot's token: `DISCORD_BOT_TOKEN_2`, `DISCORD_BOT_TOKEN_3` and so on. Save, and Render restarts the portal.
-2. In the app, pick that bot on the Home page, press **Turn on** under **Add slash commands** with the same portal address, then **Turn on 24/7** if you want it.
+2. In the app, pick that bot on Bots & setup, press **Turn on** under **Add slash commands** with the same portal address, then **Turn on 24/7** if you want it.
 
 - **One address for all.** Every bot's Interactions Endpoint URL is the same `<your portal>/interactions`. The portal knows which bot each command is for, and checks Discord's signature with that bot's own key.
 - **Each bot's settings stay its own.** 24/7 settings are in each server's #bot-settings channel, encrypted with that bot's token, and the app talks to each bot's 24/7 with requests signed with that bot's token.

@@ -45,39 +45,33 @@ const BackupsTab = {
       }),
     );
 
+    const lastAuto = srv.backups?.find((b) => b.auto);
     el.append(
       h(
         'div',
-        { class: 'split', style: { gridTemplateColumns: 'minmax(0,1fr) 380px' } },
-        BackupsTab.listCard(ctx),
+        { class: 'srv-cq' },
         h(
           'div',
-          { class: 'stack', style: { gap: '16px' } },
+          { class: 'srv-backup-top' },
           h(
-            'div',
-            { class: 'card' },
-            h('div', { class: 'card-head' }, icon('save'), h('h3', null, 'Back up this server')),
-            h(
-              'div',
-              { class: 'stack' },
-              h('p', { class: 'muted', style: { fontSize: 'calc(13rem / 14)' } }, 'Saves every role, category, channel and permission, plus the server settings, to this PC. Messages and members are not included.'),
-              label,
-              h('div', { class: 'row' }, backupBtn, importBtn),
-            ),
+            'section',
+            { class: 'card srv-tile' },
+            h('div', { class: 'srv-tile-top' }, iconTile('archive'), h('h3', null, 'Back up this server')),
+            h('p', null, 'Saves every role, category, channel and permission, plus the server settings, to this PC. Messages and members are not included.'),
+            h('div', { class: 'srv-inline-form' }, label, backupBtn, importBtn),
           ),
           h(
-            'div',
-            { class: 'card' },
-            h('div', { class: 'card-head' }, icon('clock'), h('h3', null, 'Automatic backups')),
-            h(
-              'div',
-              { class: 'stack' },
-              srv.backups ? switchEl(srv.autoBackup, (v) => BackupsTab.setAuto(ctx, v), 'Back up every day') : h('div', { class: 'skeleton' }),
-              h('p', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)' } }, 'Runs once a day while the app is open, including when it is in the tray. The newest 7 automatic backups are kept.'),
-            ),
+            'section',
+            { class: `card srv-tile ${srv.autoBackup ? 'on' : ''}` },
+            h('div', { class: 'srv-tile-top' }, iconTile('clock', srv.autoBackup ? 'ok' : 'mid'), h('h3', null, 'Daily backups'), srv.backups ? switchEl(srv.autoBackup, (v) => BackupsTab.setAuto(ctx, v), srv.autoBackup ? 'On' : 'Off') : null),
+            srv.backups
+              ? h('div', { class: 'srv-tile-state' }, srv.autoBackup ? 'On' : 'Off', h('small', null, lastAuto ? `last ${fmtRelative(lastAuto.takenAt)}` : srv.autoBackup ? 'first one soon' : 'not backing up'))
+              : h('div', { class: 'skeleton', style: { height: '34px' } }),
+            h('p', null, 'Runs once a day while the app is open, including when it is in the tray. The newest 7 automatic backups are kept.'),
           ),
         ),
       ),
+      BackupsTab.listCard(ctx),
     );
   },
 
@@ -86,6 +80,7 @@ const BackupsTab = {
       await api('backups:setAuto', ctx.botId, ctx.guildId, enabled);
       ctx.srv.autoBackup = enabled;
       toast(enabled ? 'Daily backups are on' : 'Daily backups are off');
+      ctx.rerender(); // the tile shows On or Off
     } catch (err) {
       toastError(err);
     }
@@ -93,40 +88,52 @@ const BackupsTab = {
 
   listCard(ctx) {
     const { srv } = ctx;
-    const head = h('div', { class: 'card-head', style: { padding: '16px 16px 0' } }, icon('archive'), h('h3', null, `Backups${srv.backups ? ` (${srv.backups.length})` : ''}`));
+    const newest = srv.backups?.[0];
+    const head = h(
+      'div',
+      { class: 'srv-table-head' },
+      h('div', { class: 'grow' }, h('h3', null, 'Backups', srv.backups ? h('span', { class: 'num' }, fmtNum(srv.backups.length)) : null), h('p', { class: 'srv-table-sub' }, newest ? `Newest ${fmtRelative(newest.takenAt)}. Restoring never deletes anything.` : 'Saved on this PC.')),
+    );
     let body;
-    if (srv.backupsError) body = h('div', { class: 'callout warn', style: { margin: '14px' } }, icon('alert'), h('div', null, srv.backupsError));
-    else if (!srv.backups) body = h('div', { class: 'loading-block', style: { padding: '14px' } }, h('div', { class: 'skeleton' }), h('div', { class: 'skeleton' }));
+    if (srv.backupsError) body = h('div', { class: 'callout warn', style: { margin: '0 16px 16px' } }, icon('alert'), h('div', null, srv.backupsError));
+    else if (!srv.backups) body = srvSkeleton(3);
     else if (!srv.backups.length) body = h('div', { class: 'empty' }, icon('archive'), h('h3', null, 'No backups yet'), h('p', null, 'Press "Back up now", or turn on daily backups.'));
     else {
-      body = h(
-        'div',
-        { class: 'list' },
-        srv.backups.map((b) =>
+      body = srv.backups.map((b) => {
+        const when = new Date(b.takenAt);
+        return h(
+          'div',
+          { class: 'srv-tr srv-backup' },
+          h('div', { class: `srv-date ${b.auto ? 'auto' : ''}`, title: when.toLocaleString() }, h('b', { class: 'num' }, when.getDate()), h('span', null, when.toLocaleDateString(undefined, { month: 'short' }))),
           h(
             'div',
-            { class: 'list-row' },
+            { class: 'srv-who-text' },
             h(
               'div',
-              { class: 'grow', style: { minWidth: 0 } },
-              h(
-                'div',
-                { class: 'row', style: { gap: '6px' } },
-                h('span', { class: 'primary ellipsis' }, b.label || fmtDate(b.takenAt)),
-                b.auto ? h('span', { class: 'badge peri' }, 'Automatic') : null,
-                b.id.endsWith('-imported') ? h('span', { class: 'badge' }, 'Imported') : null,
-                b.serverId !== ctx.guildId ? h('span', { class: 'badge gold', title: 'This backup was taken in another server' }, `From ${b.serverName}`) : null,
-              ),
-              h('div', { class: 'secondary ellipsis' }, `${new Date(b.takenAt).toLocaleString()} (${fmtRelative(b.takenAt)}) · ${b.roles} roles · ${b.channels} channels`),
+              { class: 'srv-who-name' },
+              h('span', { class: 'ellipsis', title: b.label || '' }, b.label || fmtDate(b.takenAt)),
+              b.auto ? h('span', { class: 'badge peri' }, 'Automatic') : null,
+              b.id.endsWith('-imported') ? h('span', { class: 'badge' }, 'Imported') : null,
+              b.serverId !== ctx.guildId ? h('span', { class: 'badge gold', title: 'This backup was taken in another server' }, `From ${b.serverName}`) : null,
             ),
-            h('button', { class: 'btn sm teal', onclick: () => BackupsTab.restore(ctx, b) }, icon('reset'), 'Restore'),
-            h('button', { class: 'icon-btn', title: 'Export to a file', onclick: () => BackupsTab.export(ctx, b) }, icon('download')),
-            h('button', { class: 'icon-btn danger', title: 'Delete', onclick: () => BackupsTab.remove(ctx, b) }, icon('trash')),
+            h(
+              'div',
+              { class: 'srv-meta' },
+              h('span', { title: fmtRelative(b.takenAt) }, icon('clock'), when.toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })),
+              h('span', null, icon('tag'), `${fmtNum(b.roles)} roles`),
+              h('span', null, icon('hash'), `${fmtNum(b.channels)} channels`),
+            ),
           ),
-        ),
-      );
+          h(
+            'div',
+            { class: 'srv-row-end' },
+            h('span', { class: 'srv-row-actions' }, h('button', { class: 'icon-btn', title: 'Export to a file', onclick: () => BackupsTab.export(ctx, b) }, icon('download')), h('button', { class: 'icon-btn danger', title: 'Delete', onclick: () => BackupsTab.remove(ctx, b) }, icon('trash'))),
+            h('button', { class: 'btn sm', onclick: () => BackupsTab.restore(ctx, b) }, icon('reset'), 'Restore'),
+          ),
+        );
+      });
     }
-    return h('div', { class: 'card flush' }, head, h('div', { style: { borderTop: '1px solid var(--border)', marginTop: '12px' } }, body));
+    return h('section', { class: 'srv-table srv-backups' }, head, body);
   },
 
   async export(ctx, b) {
@@ -179,7 +186,8 @@ const BackupsTab = {
         b.serverId !== ctx.guildId ? h('div', { class: 'callout warn' }, icon('alert'), h('div', null, `This backup is from ${b.serverName}. Restoring it here copies that server's roles, channels and permissions into this one.`)) : null,
         h(
           'div',
-          { class: 'stack', style: { gap: '10px' } },
+          { class: 'ticket-section' },
+          h('div', { class: 'ticket-section-title' }, 'What to put back'),
           option('missing', 'Recreate roles and channels that were deleted'),
           option('permissions', 'Put permissions back (role permissions and channel overrides)'),
           option('layout', 'Put channels back in their categories, and roles and channels back in order'),

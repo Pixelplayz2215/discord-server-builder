@@ -1,5 +1,5 @@
-// Slash commands for moderators, /announce, /giveaway and /reactionroles for staff, and /poll for
-// everyone, answered by the mod portal (server/interactions.js). The app registers them on the
+// Slash commands for moderators, /announce, /giveaway and /reactionroles for staff, and /poll, /rank
+// and /leaderboard for everyone, answered by the mod portal (server/interactions.js). The app registers them on the
 // owner's bot; the portal handles them with the same permission rules as the app.
 const PERMS = {
   KICK_MEMBERS: 1n << 1n,
@@ -113,6 +113,8 @@ const COMMANDS = [
     { type: OPTION.STRING, name: 'message', description: 'What the message says (\\n for a new line)', required: true, max_length: 2000 },
     ...Array.from({ length: MAX_ROLE_PAIRS }, (_, i) => rolePair(i + 1)).flat(),
   ]),
+  command('rank', "See your level and XP, or another member's", null, [{ type: OPTION.USER, name: 'member', description: 'Whose level (default: yours)' }]),
+  command('leaderboard', "See who has the most XP in this server", null, []),
 ];
 const NAMES = new Set(COMMANDS.map((c) => c.name));
 

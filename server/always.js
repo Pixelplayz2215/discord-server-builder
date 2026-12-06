@@ -1,9 +1,9 @@
 // 24/7 on the mod portal. Once the owner turns it on in the app, the portal reads each server's
 // settings from its #bot-settings channel (src/main/always.js), connects the bot to Discord's gateway
 // and runs the same engines the app does: welcome and goodbye cards, auto roles, reaction roles, poll
-// bars, server logs, server stats, scheduled announcements, giveaways and YouTube alerts. What it did
-// (votes, announcements sent, giveaways drawn, videos seen, and running totals of everything it
-// posted or gave) is saved back
+// bars, server logs, server stats, level up (and /rank and /leaderboard), scheduled announcements,
+// giveaways and YouTube alerts. What it did (votes, announcements sent, giveaways drawn, videos seen,
+// members' XP, and running totals of everything it posted or gave) is saved back
 // to the channel, and the app reads it with a signed request. While it runs it calls its own /health every 10 minutes, so Render's free plan doesn't put
 // it to sleep. With 24/7 off it does none of this and only answers slash commands and buttons.
 const crypto = require('crypto');
@@ -19,6 +19,7 @@ const announce = require('../src/main/announce');
 const giveaways = require('../src/main/giveaways');
 const social = require('../src/main/social');
 const WelcomeCard = require('../src/shared/welcomecard');
+const Levels = require('../src/main/levels');
 
 const EVERY = { announce: 5 * 1000, stats: 60 * 1000, social: 60 * 1000, reload: 10 * 60 * 1000, ping: 10 * 60 * 1000 };
 const SAVE_DELAY_MS = 30 * 1000;
@@ -26,13 +27,13 @@ const ACTIVITY_SAVE_DELAY_MS = 5 * 60 * 1000; // the running totals alone change
 const CATCH_UP_DELAY_MS = 5000;
 const MAX_FOUND_POLLS = 50;
 
-const FEATURES = ['giveaways', 'github']; // what this portal runs beyond the first 24/7 release, so the app knows
+const FEATURES = ['giveaways', 'github', 'levels']; // what this portal runs beyond the first 24/7 release, so the app knows
 // foundGiveaways and foundPanels: giveaways and reaction roles made with /giveaway and /reactionroles,
 // kept here until the app has them in its settings.
-const emptyState = () => ({ announcements: {}, giveaways: {}, foundGiveaways: [], foundPanels: [], polls: { found: [], counts: {}, forgotten: [] }, alerts: {}, activity: {} });
+const emptyState = () => ({ announcements: {}, giveaways: {}, foundGiveaways: [], foundPanels: [], polls: { found: [], counts: {}, forgotten: [] }, alerts: {}, activity: {}, levels: { members: {}, updatedAt: 0 } });
 const MAX_FOUND = 50;
 const FOUND_SAVE_DELAY_MS = 2000; // a giveaway or reaction role made with a command is saved soon, in case the portal restarts
-const withDefaults = (s) => ({ ...emptyState(), ...s, polls: { ...emptyState().polls, ...s?.polls } });
+const withDefaults = (s) => ({ ...emptyState(), ...s, polls: { ...emptyState().polls, ...s?.polls }, levels: { members: {}, updatedAt: 0, ...s?.levels } });
 
 // connect(onState, onEvent): the gateway connection (tests pass a fake).
 function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = fetch, now = Date.now, connect = null, saveDelayMs = SAVE_DELAY_MS, activitySaveDelayMs = ACTIVITY_SAVE_DELAY_MS, catchUpDelayMs = CATCH_UP_DELAY_MS, every = EVERY, log = console }) {
@@ -192,6 +193,25 @@ function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = f
   // Whether 24/7 is on for a server, so the portal can look after what a command makes there.
   const runs = (guildId) => !!servers.get(String(guildId))?.bundle?.on;
 
+  // Level up settings for a server with 24/7 and Level up on, or null.
+  const levelSettingsOf = (guildId) => {
+    const b = bundleOf(guildId);
+    if (!b?.levels?.enabled) return null;
+    try {
+      return Levels.normalizeSettings(b.levels);
+    } catch {
+      return null;
+    }
+  };
+
+  // For /rank and /leaderboard: the server's XP table and Level up settings, or null when the portal
+  // doesn't run Level up there.
+  function levels(guildId) {
+    const settings = levelSettingsOf(String(guildId));
+    if (!settings) return null;
+    return { settings, table: servers.get(String(guildId)).state.levels };
+  }
+
   // Keeps a giveaway started with /giveaway (kind 'giveaway') or reaction roles posted with
   // /reactionroles ('panel'): the portal draws it or hands out the roles from now on, and the app
   // lists it once it reads the status.
@@ -336,6 +356,15 @@ function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = f
         report: (guildId, p) => setProblem(`${guildId}:autoroles`, p),
         gave: (guildId) => count(guildId, 'autoroles'),
       }),
+      levels: Levels.createLevels({
+        rest,
+        settingsFor: levelSettingsOf,
+        data: (guildId) => servers.get(guildId)?.state.levels || null,
+        changed: (guildId) => markDirty(guildId, activitySaveDelayMs),
+        report: (guildId, p) => setProblem(`${guildId}:levels`, p),
+        leveled: (guildId) => count(guildId, 'levels'),
+        now,
+      }),
       stats: stats.createStats({
         rest,
         settingsFor: () => active().filter(([, s]) => s.bundle.stats).map(([guildId, s]) => ({ guildId, settings: s.bundle.stats })),
@@ -374,6 +403,7 @@ function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = f
     engines.polls.handle(type, d)?.catch?.(() => {});
     engines.welcomer.handle(type, d);
     engines.autoRoles.handle(type, d)?.catch?.(() => {});
+    engines.levels.handle(type, d)?.catch?.(() => {});
     engines.stats.handle(type, d);
     // Connected: hand out roles for reactions made while it was away, and redraw polls.
     if (type === 'READY') setTimeout(() => catchUp().catch(() => {}), catchUpDelayMs);
@@ -430,7 +460,8 @@ function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = f
       welcome.WELCOME_INTENTS.GUILDS |
       (logs.length ? logIntents(logs, botIntents) : 0) |
       (reactions ? reactionRoles.RR_INTENTS : 0) |
-      (members && botIntents.members ? welcome.WELCOME_INTENTS.GUILD_MEMBERS : 0);
+      (members && botIntents.members ? welcome.WELCOME_INTENTS.GUILD_MEMBERS : 0) |
+      (on.some(([, s]) => s.bundle.levels?.enabled) ? Levels.LEVEL_INTENTS : 0);
     if (!conn) {
       conn = connect ? connect(onState, onEvent) : new PresenceConnection(token, onState, onEvent);
       startedAt = now();
@@ -498,6 +529,17 @@ function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = f
         }
         pruneState(loaded.bundle, s.state);
         Object.assign(s, { channelId: loaded.channelId, bundle: loaded.bundle, stateMessage: s.stateMessage || loaded.stateMessage, files: loaded.files });
+        // XP the app handed over when 24/7 started: taken when it's newer than what the portal has.
+        const lf = loaded.levelsFile;
+        const lfKey = lf ? lf.attachmentId || lf.url : null;
+        if (lf && lfKey !== s.levelsFileId) {
+          const handed = await Always.loadLevels(lf, token, fetchImpl);
+          if (handed.updatedAt > (s.state.levels?.updatedAt || 0)) {
+            s.state.levels = handed;
+            markDirty(guildId);
+          }
+          s.levelsFileId = lfKey;
+        }
       } catch (err) {
         s.loadedAt = now();
         s.problem = err.code === 10004 || err.code === 50001 ? "The bot can't see this server's channels." : err.message; // keeps the last good settings
@@ -529,7 +571,9 @@ function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = f
         problem: s.problem,
         problems: Object.fromEntries([...problems].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k.slice(prefix.length), v])),
         stats: statsState.get(guildId) || null,
-        state: s.state,
+        // The XP table can be big and the app asks every minute: it reads it from the channel instead.
+        state: { ...s.state, levels: undefined },
+        levels: { members: Object.keys(s.state.levels?.members || {}).length, updatedAt: s.state.levels?.updatedAt || 0 },
       };
     }
     return { version: Always.VERSION, features: FEATURES, running: !!conn, gateway, startedAt, loadedAt, cards: !!cards?.available, servers: out };
@@ -545,7 +589,7 @@ function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = f
     await flush();
   }
 
-  return { start: () => reload(), reload, status, flush, close, fileData, runs, adopt, tick: () => Promise.all([engines?.announcer.tick(), engines?.giveaways.tick(), engines?.stats.tick(), engines?.social.tick()]) };
+  return { start: () => reload(), reload, status, flush, close, fileData, runs, adopt, levels, tick: () => Promise.all([engines?.announcer.tick(), engines?.giveaways.tick(), engines?.stats.tick(), engines?.social.tick()]) };
 }
 
 module.exports = { createAlways, EVERY };

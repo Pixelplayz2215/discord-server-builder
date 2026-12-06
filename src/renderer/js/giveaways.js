@@ -1,7 +1,8 @@
-// Giveaways page: post a prize members enter by reacting (with 🎉 or an emoji you pick), now or at a set time. At the
-// enter-by time the bot picks the winners at random, pings them and lists them on the post. They're
-// posted and drawn by the main process (src/main/giveaways.js) while the app is open or in the tray,
-// or by the mod portal with 24/7 on. Uses the date helpers from announce.js.
+// Giveaways page: this server's giveaways (running, coming up, ended). Members enter by reacting
+// (with 🎉 or an emoji you pick); at the enter-by time the bot picks the winners at random, pings them
+// and lists them on the post. They're posted and drawn by the main process (src/main/giveaways.js)
+// while the app is open or in the tray, or by the mod portal with 24/7 on. Uses the date helpers and
+// FeatureKit from announce.js.
 
 const GIVEAWAY_MAX_WINNERS = 20;
 const GIVEAWAY_ENTRIES_FRESH_MS = 60 * 1000;
@@ -32,40 +33,66 @@ const GiveawaysPage = {
     if (page) page.scrollTop = scroll;
   },
 
+  // After a save, a post, a draw or a delete: the page, and the sidebar's dots and the dashboard.
+  changed() {
+    App.refreshStatus();
+    GiveawaysPage.rerender();
+  },
+
   render() {
     const page = GiveawaysPage;
     if (!page.data && !page.loading && !page.error) page.load();
-    const owners = App.bots.filter((b) => b.type !== 'mod');
-    const list = page.data || [];
-    let content;
-    if (page.error) content = h('div', { class: 'callout warn' }, icon('alert'), h('div', null, page.error));
-    else if (!owners.length) content = h('div', { class: 'card' }, h('div', { class: 'empty' }, icon('bot'), h('h3', null, 'Connect a bot first'), h('p', null, 'Your bot posts the giveaways and picks the winners. Add one with its token on the Home page.')));
-    else if (!page.data) content = h('div', { class: 'loading-block' }, [1, 2].map(() => h('div', { class: 'skeleton' })));
-    else if (!list.length) {
-      content = h('div', { class: 'card' }, h('div', { class: 'empty' }, icon('gift'), h('h3', null, 'No giveaways yet'), h('p', null, 'Post a prize, pick how many win and when entries close. Members enter by reacting with 🎉 or an emoji you pick, and the bot picks the winners for you.'), h('button', { class: 'btn primary', onclick: () => page.edit(null) }, icon('plus'), 'New giveaway')));
-    } else content = h('div', { class: 'stack', style: { gap: '12px' } }, list.map((g) => page.card(g)));
-
-    return h(
-      'div',
-      { class: 'settings', id: 'giveaways-page' },
-      h(
-        'div',
-        { class: 'settings-inner' },
-        h(
-          'div',
-          { class: 'settings-head' },
-          h(
-            'div',
-            { class: 'grow' },
-            h('span', { class: 'eyebrow' }, 'Community'),
-            h('h1', null, 'Giveaways'),
-            h('p', { class: 'muted', style: { marginTop: '6px' } }, "Post a prize, now or later. Members enter by reacting with 🎉 (or any emoji you pick, your server's own included), and at the enter-by time the bot picks the winners at random from them, pings them and lists them on the post. Giveaways are posted and drawn while this app is open or in the tray, or around the clock with Run 24/7."),
-          ),
-          h('button', { class: 'btn primary', disabled: !owners.length || !page.data, onclick: () => page.edit(null) }, icon('plus'), 'New giveaway'),
-        ),
-        content,
-      ),
+    return FeatureKit.page(
+      'giveaways-page',
+      'giveaways',
+      "Post a prize, now or later. Members enter by reacting, and at the enter-by time the bot picks the winners at random, pings them and lists them on the post.",
+      [h('button', { class: 'btn primary', disabled: !page.data, onclick: () => page.edit(null) }, icon('plus'), 'New giveaway')],
+      () => page.body(),
     );
+  },
+
+  body() {
+    const page = GiveawaysPage;
+    const waiting = FeatureKit.state(page);
+    if (waiting) return waiting;
+    const list = page.data.filter((g) => Community.inScope(g));
+    if (!list.length) {
+      return CA.hero({
+        badge: 'No giveaways yet',
+        title: `Run a giveaway in ${Community.scope().name}`,
+        text: 'Post a prize, pick how many win and when entries close. Members enter by reacting, and the bot picks the winners for you.',
+        points: [
+          ['gift', 'Any prize, any number of winners', 'Up to 20 winners per giveaway'],
+          ['clock', 'Now or later', 'Start it straight away or at a time you pick'],
+          ['shield', 'Fair entries', 'Only members with a role you pick can win, if you like'],
+        ],
+        actions: [h('button', { class: 'btn primary', onclick: () => page.edit(null) }, icon('plus'), 'New giveaway')],
+        art: h('div', { class: 'rr-preview ca-mini' }, CA.author(App.bot(Community.scope().botId)), h('div', { class: 'rr-embed', style: { borderLeftColor: '#f5b83d' } }, h('div', { class: 'rr-title' }, '🎉 Nitro Classic'), h('div', { class: 'rr-text' }, 'React with 🎉 to enter!\nWinners: 1 · Ends in 2 days')), h('div', { class: 'row', style: { marginTop: '8px' } }, h('span', { class: 'rr-reaction' }, '🎉', h('span', null, '128')))),
+      });
+    }
+    const running = list.filter((g) => g.messageId && !g.endedAt).sort((a, b) => a.endsAt - b.endsAt);
+    const coming = list.filter((g) => !g.messageId && !g.endedAt).sort((a, b) => Number(!!b.start?.on) - Number(!!a.start?.on) || (a.start?.at || 0) - (b.start?.at || 0));
+    const ended = list.filter((g) => g.endedAt).sort((a, b) => b.endedAt - a.endedAt);
+    const scheduled = coming.filter((g) => g.start?.on).length;
+    const picked = ended.reduce((n, g) => n + (g.winnerList?.length || 0), 0);
+
+    return [
+      FeatureKit.summary([
+        {
+          icon: 'gift',
+          label: 'Running now',
+          value: fmtNum(running.length),
+          sub: running.length ? `Next draw ${fmtRelative(running[0].endsAt)}` : 'Nothing to enter right now',
+          tone: running.length ? 'feature' : 'zero',
+          wide: true,
+        },
+        { icon: 'clock', label: 'Coming up', value: fmtNum(coming.length), sub: !coming.length ? 'None waiting' : scheduled ? `${scheduled} scheduled to post` : 'Drafts, not scheduled', tone: coming.length ? '' : 'zero' },
+        { icon: 'crown', label: 'Ended', value: fmtNum(ended.length), sub: `${fmtNum(picked)} ${picked === 1 ? 'winner' : 'winners'} picked`, tone: ended.length ? '' : 'zero' },
+      ]),
+      running.length ? FeatureKit.group('Running', running.length, 'Members can enter now', h('div', { class: 'gw-grid' }, running.map((g) => page.liveTile(g)))) : null,
+      coming.length ? FeatureKit.group('Coming up', coming.length, 'Scheduled to post, or saved as a draft', FeatureKit.list(coming.map((g) => page.row(g)))) : null,
+      ended.length ? FeatureKit.group('Ended', ended.length, 'Winners picked', FeatureKit.list(ended.map((g) => page.row(g)))) : null,
+    ];
   },
 
   // "Ava, Ben and Cleo"
@@ -74,65 +101,95 @@ const GiveawaysPage = {
     return list.length > 1 ? `${list.slice(0, -1).join(', ')} and ${list.at(-1)}` : list[0] || '';
   },
 
-  card(g) {
-    const s = g.start || {};
-    const running = g.messageId && !g.endedAt;
-    const badges = [];
-    if (g.endedAt) badges.push(h('span', { class: 'badge' }, icon('check'), `Ended ${fmtRelative(g.endedAt)}`));
-    else if (running) badges.push(h('span', { class: 'badge teal' }, icon('clock'), `Running · enter by ${fmtWhen(g.endsAt)}`));
-    else if (s.on) badges.push(h('span', { class: 'badge teal' }, icon('clock'), `Posts ${fmtWhen(s.at)} · enter by ${fmtWhen(g.endsAt)}`));
-    if (g.missedAt) badges.push(h('span', { class: 'badge coral' }, icon('alert'), `Missed ${fmtWhen(g.missedAt)} (the app was closed)`));
-    if (!badges.length) badges.push(h('span', { class: 'badge' }, 'Draft'));
-    badges.push(h('span', { class: 'badge' }, `${g.winners} ${g.winners === 1 ? 'winner' : 'winners'}`));
-    if (g.endedAt) badges.push(h('span', { class: 'badge' }, `${fmtNum(g.entries || 0)} entered`));
-    if (running) {
-      const entered = h('span', { class: 'badge' }, '… entered');
-      GiveawaysPage.entryCount(g).then((n) => (entered.textContent = n == null ? "Couldn't count entries" : `${fmtNum(n)} entered`));
-      badges.push(entered);
-    }
+  // Who, where and how it was started, in a line.
+  meta(g, ...more) {
+    return [`#${g.channelName || g.channelId}`, ...more, g.requiredRole ? `only @${g.requiredRoleName || 'a role'} can win` : null, g.source === 'command' ? `started with /giveaway${g.ranBy?.name ? ` by ${g.ranBy.name}` : ''}` : `via ${displayName(App.bot(g.botId))}`].filter(Boolean).join(' · ');
+  },
 
-    const won = g.winnerList || [];
-    const result = g.endedAt
-      ? h('div', { class: 'giveaway-result' }, icon('crown'), h('div', null, won.length ? [h('b', null, won.length === 1 ? 'Winner: ' : 'Winners: '), GiveawaysPage.names(won)] : g.entries ? 'Nobody who entered could win: they left, or lack the role.' : 'Nobody entered.'))
-      : null;
-
-    const postNow = h('button', { class: 'btn sm' }, icon('send'), 'Post now');
-    postNow.addEventListener('click', withBusy(postNow, async () => {
-      if (!(await confirmDialog({ title: `Post "${g.prize}" now?`, message: `It is posted in #${g.channelName || g.channelId}${g.ping !== 'none' ? `, pinging ${GiveawaysPage.pingText(g)}` : ''}. Members can enter until ${fmtWhen(g.endsAt)}.`, confirmLabel: 'Post' }))) return;
-      GiveawaysPage.data = await api('giveaways:post', g.botId, g.guildId, g.id);
-      toast(`Posted in #${g.channelName || 'the channel'}`);
-      GiveawaysPage.rerender();
-    }));
+  // A running giveaway, as a tile: the prize, entries so far, the winners to pick and the countdown.
+  liveTile(g) {
+    const page = GiveawaysPage;
+    const entered = h('span', { class: 'num' }, '…');
+    page.entryCount(g).then((n) => {
+      entered.textContent = n == null ? '?' : fmtNum(n);
+      if (n == null) entered.title = "Couldn't count entries";
+    });
     const endNow = h('button', { class: 'btn sm' }, icon('gift'), 'End now');
     endNow.addEventListener('click', withBusy(endNow, async () => {
       if (!(await confirmDialog({ title: `End "${g.prize}" now?`, message: `Entries close now, and the bot picks ${g.winners === 1 ? 'the winner' : `${g.winners} winners`} and pings them in #${g.channelName || g.channelId}.`, confirmLabel: 'End and pick winners' }))) return;
       GiveawaysPage.data = await api('giveaways:end', g.botId, g.guildId, g.id);
       toast('Winners picked');
-      GiveawaysPage.rerender();
+      GiveawaysPage.changed();
     }));
-    const again = h('button', { class: 'btn sm' }, icon('refresh'), 'Pick again');
-    again.addEventListener('click', withBusy(again, () => GiveawaysPage.reroll(g)));
-
     return h(
-      'div',
-      { class: 'card' },
-      h('div', { class: 'card-head' }, icon('gift'), h('h3', { class: 'grow ellipsis' }, g.prize)),
-      h('div', { class: 'subtle', style: { fontSize: 'calc(12rem / 14)', marginTop: '-4px' } }, `#${g.channelName || g.channelId} in ${g.guildName || 'a server'} · via ${displayName(App.bot(g.botId))}${g.requiredRole ? ` · only @${g.requiredRoleName || 'a role'} can win` : ''}${g.source === 'command' ? ` · started with /giveaway${g.ranBy?.name ? ` by ${g.ranBy.name}` : ''}` : ''}`),
-      h('div', { class: 'row wrap', style: { gap: '6px', marginTop: '10px' } }, badges),
-      result,
-      g.problem ? h('div', { class: 'callout warn', style: { marginTop: '10px' } }, icon('alert'), h('div', null, g.problem)) : null,
+      'article',
+      { class: `gw-tile ${g.problem ? 'problem' : ''}` },
       h(
         'div',
-        { class: 'row wrap', style: { marginTop: '12px' } },
-        g.endedAt ? null : h('button', { class: 'btn sm', onclick: () => GiveawaysPage.edit(g) }, icon('edit'), 'Edit'),
-        g.messageId ? null : postNow,
-        running ? endNow : null,
-        g.endedAt && g.messageId && g.entries ? again : null,
-        g.messageId ? h('button', { class: 'btn sm ghost', onclick: () => openExternal(`https://discord.com/channels/${g.guildId}/${g.channelId}/${g.messageId}`) }, icon('external'), 'Open in Discord') : null,
-        h('div', { class: 'grow' }),
-        h('button', { class: 'btn sm danger', onclick: () => GiveawaysPage.remove(g) }, icon('trash'), 'Delete'),
+        { class: 'gw-tile-top' },
+        h('span', { class: 'gw-live' }, h('span', { class: 'gw-live-dot' }), 'Running'),
+        h('span', { class: 'grow' }),
+        h('button', { class: 'icon-btn', title: 'Open in Discord', 'aria-label': 'Open in Discord', onclick: () => openExternal(`https://discord.com/channels/${g.guildId}/${g.channelId}/${g.messageId}`) }, icon('external')),
+        h('button', { class: 'icon-btn danger', title: 'Delete', 'aria-label': 'Delete', onclick: () => page.remove(g) }, icon('trash')),
       ),
+      h('h3', { class: 'gw-prize', title: g.prize }, h('span', { class: 'gw-emoji' }, emojiNode(g.emoji || { name: '🎉' }, 18)), g.prize),
+      h('div', { class: 'gw-meta', title: page.meta(g) }, page.meta(g)),
+      h(
+        'div',
+        { class: 'gw-nums' },
+        h('div', null, entered, h('small', null, 'entered')),
+        h('div', null, h('span', { class: 'num' }, fmtNum(g.winners)), h('small', null, g.winners === 1 ? 'winner' : 'winners')),
+      ),
+      h('div', { class: 'gw-ends' }, icon('clock'), h('span', { class: 'ellipsis' }, h('b', null, `Ends ${fmtRelative(g.endsAt)}`), ` · ${fmtWhen(g.endsAt)}`)),
+      g.problem ? h('div', { class: 'callout warn gw-problem' }, icon('alert'), h('div', null, g.problem)) : null,
+      h('div', { class: 'gw-actions' }, endNow, h('button', { class: 'btn sm ghost', onclick: () => page.edit(g) }, icon('edit'), 'Edit')),
     );
+  },
+
+  // A giveaway that's coming up, or has ended, as a row.
+  row(g) {
+    const page = GiveawaysPage;
+    const s = g.start || {};
+    const tags = [];
+    if (g.endedAt) tags.push(h('span', { class: 'badge' }, icon('check'), `Ended ${fmtRelative(g.endedAt)}`));
+    else if (s.on) tags.push(h('span', { class: 'badge teal' }, icon('clock'), `Posts ${fmtWhen(s.at)}`));
+    else tags.push(h('span', { class: 'badge' }, 'Draft'));
+    if (g.missedAt) tags.push(h('span', { class: 'badge coral' }, icon('alert'), `Missed ${fmtWhen(g.missedAt)} (the app was closed)`));
+    if (!g.endedAt) tags.push(h('span', { class: 'badge' }, `Enter by ${fmtWhen(g.endsAt)}`));
+    if (g.endedAt) tags.push(h('span', { class: 'badge' }, `${fmtNum(g.entries || 0)} entered`));
+
+    const won = g.winnerList || [];
+    const result = g.endedAt
+      ? h('div', { class: 'gw-result' }, icon('crown'), h('div', { class: 'grow', style: { minWidth: 0 } }, won.length ? [h('b', null, won.length === 1 ? 'Winner: ' : 'Winners: '), page.names(won)] : g.entries ? 'Nobody who entered could win: they left, or lack the role.' : 'Nobody entered.'))
+      : null;
+
+    const postNow = h('button', { class: 'btn sm' }, icon('send'), 'Post now');
+    postNow.addEventListener('click', withBusy(postNow, async () => {
+      if (!(await confirmDialog({ title: `Post "${g.prize}" now?`, message: `It is posted in #${g.channelName || g.channelId}${g.ping !== 'none' ? `, pinging ${page.pingText(g)}` : ''}. Members can enter until ${fmtWhen(g.endsAt)}.`, confirmLabel: 'Post' }))) return;
+      GiveawaysPage.data = await api('giveaways:post', g.botId, g.guildId, g.id);
+      toast(`Posted in #${g.channelName || 'the channel'}`);
+      GiveawaysPage.changed();
+    }));
+    const again = h('button', { class: 'btn sm' }, icon('refresh'), 'Pick again');
+    again.addEventListener('click', withBusy(again, () => page.reroll(g)));
+    const tone = g.problem || g.missedAt ? ['alert', 'warn'] : g.endedAt ? ['crown', 'done'] : s.on ? ['clock', 'feature'] : ['fileText', ''];
+
+    return FeatureKit.row({
+      icon: tone[0],
+      tone: tone[1],
+      title: g.prize,
+      meta: page.meta(g, `${g.winners} ${g.winners === 1 ? 'winner' : 'winners'}`),
+      tags,
+      extra: result,
+      problem: g.problem,
+      actions: [
+        g.messageId ? null : postNow,
+        g.endedAt && g.messageId && g.entries ? again : null,
+        g.endedAt ? null : h('button', { class: 'btn sm', onclick: () => page.edit(g) }, icon('edit'), 'Edit'),
+        g.messageId ? h('button', { class: 'icon-btn', title: 'Open in Discord', 'aria-label': 'Open in Discord', onclick: () => openExternal(`https://discord.com/channels/${g.guildId}/${g.channelId}/${g.messageId}`) }, icon('external')) : null,
+        h('button', { class: 'icon-btn danger', title: 'Delete', 'aria-label': 'Delete', onclick: () => page.remove(g) }, icon('trash')),
+      ],
+    });
   },
 
   pingText(g) {
@@ -159,11 +216,17 @@ const GiveawaysPage = {
         'div',
         { class: 'stack', style: { gap: '10px' } },
         winners.length ? h('p', null, 'Tick the winners to replace. New winners are picked at random from the members who entered and haven\'t won this giveaway, and pinged in a reply.') : null,
-        winners.map((w) => {
-          const box = h('input', { type: 'checkbox' });
-          box.addEventListener('change', () => (box.checked ? replace.add(w.id) : replace.delete(w.id)));
-          return h('label', { class: 'check-row' }, box, w.name || w.id);
-        }),
+        winners.length
+          ? h(
+              'div',
+              { class: 'gw-pick' },
+              winners.map((w) => {
+                const box = h('input', { type: 'checkbox' });
+                box.addEventListener('change', () => (box.checked ? replace.add(w.id) : replace.delete(w.id)));
+                return h('label', { class: 'check' }, box, h('span', { class: 'ellipsis' }, w.name || w.id));
+              }),
+            )
+          : null,
         unfilled ? h('p', { class: 'subtle' }, `${unfilled} ${unfilled === 1 ? 'place wasn\'t' : 'places weren\'t'} filled the first time, so ${unfilled === 1 ? 'it\'s' : 'they\'re'} picked too.`) : null,
       ),
       confirmLabel: 'Pick again',
@@ -172,7 +235,7 @@ const GiveawaysPage = {
     if (!replace.size && !unfilled) return toast('Tick the winners to replace first.', 'error');
     GiveawaysPage.data = await api('giveaways:reroll', g.botId, g.guildId, g.id, [...replace]);
     toast('New winners picked');
-    GiveawaysPage.rerender();
+    GiveawaysPage.changed();
   },
 
   async remove(g) {
@@ -190,17 +253,19 @@ const GiveawaysPage = {
     } catch (err) {
       toastError(err);
     }
-    GiveawaysPage.rerender();
+    GiveawaysPage.changed();
   },
 
   /* ---------- Builder ---------- */
+  // A new giveaway goes in the server picked in the sidebar; an existing one stays in its server.
   async edit(existing) {
-    const owners = App.bots.filter((b) => b.type !== 'mod');
+    const scope = Community.scope();
+    if (!scope) return undefined;
     const nextHour = Math.ceil(Date.now() / 3600e3) * 3600e3;
     const draft = existing
       ? JSON.parse(JSON.stringify(existing))
-      : { botId: owners[0].id, guildId: '', guildName: '', channelId: '', prize: '', description: '', winners: 1, endsAt: nextHour + 7 * 86400e3, requiredRole: '', ping: 'none', emoji: { name: '🎉' }, color: 0xfaa61a, image: '', imageFile: '', start: { on: false, at: nextHour } };
-    if (!App.bot(draft.botId)) draft.botId = owners[0].id;
+      : { botId: scope.botId, guildId: scope.guildId, guildName: scope.name, channelId: '', prize: '', description: '', winners: 1, endsAt: nextHour + 7 * 86400e3, requiredRole: '', ping: 'none', emoji: { name: '🎉' }, color: 0xfaa61a, image: '', imageFile: '', start: { on: false, at: nextHour } };
+    if (!App.bot(draft.botId)) draft.botId = scope.botId;
     if (!draft.emoji?.name) draft.emoji = { name: '🎉' };
     // Giveaways from before these existed.
     draft.ranBy ||= { name: '', icon: '' };
@@ -215,26 +280,13 @@ const GiveawaysPage = {
       sel.replaceChildren(...list.map(([v, label]) => h('option', { value: v }, label)));
       sel.value = list.some(([v]) => v === value) ? value : list[0]?.[0] || '';
     };
-    const botSel = selectEl(owners.map((b) => [b.id, displayName(b)]), draft.botId, (v) => { draft.botId = v; draft.guildId = ''; loadGuilds(); drawPreview(); });
-    const guildSel = selectEl([['', 'Loading servers…']], '');
-    const channelSel = selectEl([['', 'Pick a server first']], '', (v) => { draft.channelId = v; });
+    // The server is fixed (the one picked in the sidebar, or the giveaway's own).
+    const guildSel = selectEl([[draft.guildId, draft.guildName || scope.name]], draft.guildId);
+    const channelSel = selectEl([['', 'Loading channels…']], '', (v) => { draft.channelId = v; });
     const pingSel = selectEl([['none', 'No ping']], draft.ping, (v) => { draft.ping = v; drawPreview(); });
     const roleSel = selectEl([['', 'Anyone who enters']], draft.requiredRole, (v) => { draft.requiredRole = v; drawPreview(); });
-    botSel.disabled = guildSel.disabled = channelSel.disabled = posted;
-    guildSel.addEventListener('change', () => { draft.guildId = guildSel.value; draft.guildName = guildSel.selectedOptions[0]?.textContent || ''; loadServer(); });
+    channelSel.disabled = posted;
 
-    const loadGuilds = async () => {
-      options(guildSel, [['', 'Loading servers…']], '');
-      try {
-        const guilds = await SocialPage.guildsFor(draft.botId);
-        options(guildSel, [['', guilds.length ? 'Pick a server…' : 'This bot is in no servers'], ...guilds.map((x) => [x.id, x.name])], draft.guildId);
-      } catch (err) {
-        options(guildSel, [['', `Couldn't load servers: ${err.message}`]], '');
-      }
-      draft.guildId = guildSel.value;
-      if (draft.guildId) draft.guildName = guildSel.selectedOptions[0]?.textContent || draft.guildName;
-      loadServer();
-    };
     const loadServer = async () => {
       let channels = [];
       roles = [];
@@ -282,52 +334,16 @@ const GiveawaysPage = {
       emojiBtn.replaceChildren(emojiNode(emoji, 26));
       drawPreview();
     });
-    const emojiField = h('div', { class: 'row' }, emojiBtn);
 
-    // The picture: one picked from the PC (attached when posted) or a web address.
-    const imageHost = h('div', { class: 'stack', style: { gap: '8px' } });
-    function drawImage() {
-      const pick = h('button', { type: 'button', class: 'btn sm' }, icon('image'), draft.imageFile ? 'Change picture' : 'Choose a picture…');
-      pick.addEventListener('click', withBusy(pick, async () => {
-        const picked = await api('announce:pickImage');
-        if (!picked) return;
-        AnnouncePage.images[picked.file] = picked.dataUrl;
-        draft.imageFile = picked.file;
-        draft.image = '';
-        drawImage();
-        drawPreview();
-      }));
-      imageHost.replaceChildren(
-        h('div', { class: 'row wrap' }, pick, draft.imageFile ? h('button', { type: 'button', class: 'btn sm ghost', onclick: () => { draft.imageFile = ''; drawImage(); drawPreview(); } }, icon('x'), 'Remove picture') : null),
-        draft.imageFile ? '' : input(draft, 'image', { placeholder: 'or paste an image link (https://…)', maxlength: 2048 }),
-      );
-    }
-
-    // Fields on the card, like an announcement's: a title and text, side by side or full width.
-    const fieldsHost = h('div', { class: 'stack', style: { gap: '8px' } });
-    const addField = h('button', { type: 'button', class: 'btn sm' }, icon('plus'), 'Add a field');
-    addField.addEventListener('click', () => { draft.fields.push({ name: '', value: '', inline: true }); drawFields(); drawPreview(); });
-    function drawFields() {
-      fieldsHost.replaceChildren(
-        ...draft.fields.map((f, i) =>
-          h(
-            'div',
-            { class: 'announce-field' },
-            h('div', { class: 'grow stack', style: { gap: '6px' } }, input(f, 'name', { placeholder: 'Field title', maxlength: 256 }), input(f, 'value', { rows: 2, placeholder: 'Field text', maxlength: 1024 })),
-            h('div', { class: 'stack', style: { gap: '6px', alignItems: 'flex-end' } }, switchEl(f.inline, (v) => { f.inline = v; drawPreview(); }, 'Side by side'), h('button', { type: 'button', class: 'icon-btn danger', title: 'Remove', onclick: () => { draft.fields.splice(i, 1); drawFields(); drawPreview(); } }, icon('x'))),
-          ),
-        ),
-      );
-      addField.disabled = draft.fields.length >= ANNOUNCE_MAX_FIELDS;
-    }
+    const imageHost = FeatureKit.imagePicker(draft, () => drawPreview(), input);
+    const fieldsKit = FeatureKit.fieldsEditor(draft.fields, () => drawPreview(), input);
 
     // When to post it
     const startInput = h('input', { type: 'datetime-local', class: 'input', value: toLocalInput(draft.start.at || Date.now() + 3600e3) });
     startInput.addEventListener('change', () => { draft.start.at = fromLocalInput(startInput.value); });
-    const startBox = h('div', { style: { display: draft.start.on ? '' : 'none' } }, field('Post on', startInput));
 
     /* Preview */
-    const preview = h('div', { class: 'rr-preview announce-preview' });
+    const preview = h('div', { class: 'rr-preview ann-preview' });
     let previewTimer;
     function drawPreviewSoon() {
       clearTimeout(previewTimer);
@@ -345,38 +361,36 @@ const GiveawaysPage = {
       const lines = [`React with ${emojiText} to enter!`, `**Winners:** ${Number(draft.winners) || 1}`, `**Enter by:** <t:${at}:f> (<t:${at}:R>)`];
       if (role) lines.push(`Only members with <@&${role.id}> can win.`);
       const cardText = [...(draft.description.trim() ? [draft.description.trim(), ''] : []), ...lines].join('\n');
-      const parts = [h('div', { class: 'rr-author' }, h('img', { class: 'avatar', src: userAvatar(bot, 64), width: 32, height: 32, alt: '' }), h('b', null, displayName(bot)), h('span', { class: 'badge peri' }, 'APP'))];
+      const parts = [FeatureKit.author(bot)];
       if (ping) parts.push(h('div', { class: 'rr-text' }, discordText(ping, { roles })));
       const ranBy = draft.ranBy.name.trim().replace(/^ran by\s*:?\s*/i, '');
       const fields = draft.fields.filter((f) => f.name || f.value);
       parts.push(
         h(
           'div',
-          { class: 'rr-embed announce-embed', style: { borderLeftColor: colour.value } },
+          { class: 'rr-embed ann-embed', style: { borderLeftColor: colour.value } },
           h(
             'div',
-            { class: 'announce-embed-top' },
+            { class: 'ann-embed-top' },
             h(
               'div',
               { class: 'grow', style: { minWidth: 0 } },
-              ranBy ? h('div', { class: 'announce-author' }, draft.ranBy.icon ? h('img', { src: draft.ranBy.icon, alt: '' }) : null, `Ran by ${ranBy}`) : null,
+              ranBy ? h('div', { class: 'ann-author' }, draft.ranBy.icon ? h('img', { src: draft.ranBy.icon, alt: '' }) : null, `Ran by ${ranBy}`) : null,
               h('div', { class: 'rr-title' }, `🎉 ${draft.prize.trim() || 'Your prize'}`),
               h('div', { class: 'rr-text' }, discordText(cardText, { roles })),
-              fields.length ? h('div', { class: 'announce-fields' }, fields.map((f) => h('div', { class: f.inline ? 'inline' : 'full' }, h('b', null, f.name), h('div', { class: 'rr-text' }, discordText(f.value, { roles }))))) : null,
+              fields.length ? h('div', { class: 'ann-fields' }, fields.map((f) => h('div', { class: f.inline ? 'inline' : 'full' }, h('b', null, f.name), h('div', { class: 'rr-text' }, discordText(f.value, { roles }))))) : null,
             ),
-            draft.thumbnail.trim() ? h('img', { class: 'announce-thumb', src: draft.thumbnail.trim(), alt: '' }) : null,
+            draft.thumbnail.trim() ? h('img', { class: 'ann-thumb', src: draft.thumbnail.trim(), alt: '' }) : null,
           ),
-          image ? h('img', { class: 'announce-image', src: image, alt: '' }) : null,
-          draft.footer.trim() ? h('div', { class: 'poll-footer' }, draft.footer.trim()) : null,
+          image ? h('img', { class: 'ann-image', src: image, alt: '' }) : null,
+          draft.footer.trim() ? h('div', { class: 'ann-foot' }, draft.footer.trim()) : null,
         ),
         h('div', { class: 'row wrap', style: { gap: '6px', marginTop: '8px' } }, h('span', { class: 'rr-reaction' }, emojiNode(draft.emoji, 16), h('span', null, '1'))),
       );
       preview.replaceChildren(...parts);
     }
 
-    loadGuilds();
-    drawImage();
-    drawFields();
+    loadServer();
     drawPreview();
 
     const payload = () => ({
@@ -393,7 +407,7 @@ const GiveawaysPage = {
       requiredRoleName: roleSel.value ? (roleSel.selectedOptions[0]?.textContent || '').replace(/^@/, '') : '',
     });
     const check = () => {
-      if (!posted && (!guildSel.value || !channelSel.value)) throw new Error('Pick the server and channel.');
+      if (!posted && (!guildSel.value || !channelSel.value)) throw new Error('Pick the channel to post in.');
     };
     const save = async ({ post = false } = {}) => {
       check();
@@ -402,45 +416,53 @@ const GiveawaysPage = {
       GiveawaysPage.data = await api('giveaways:save', draft.botId, post ? { ...p, start: { ...p.start, on: false } } : p, { post });
       if (posted) toast('Saved, and the post in Discord now matches');
       else toast(post ? `Posted in #${p.channelName}` : p.start.on ? `Scheduled for ${fmtWhen(p.start.at)}` : 'Saved as a draft');
-      GiveawaysPage.rerender();
+      GiveawaysPage.changed();
+      return undefined;
     };
     const actions = posted
       ? [{ label: 'Cancel', kind: 'ghost' }, { label: 'Save and update in Discord', kind: 'primary', icon: 'refresh', onClick: () => save() }]
-      : [{ label: 'Cancel', kind: 'ghost' }, { label: 'Save', kind: 'ghost', icon: 'save', onClick: () => save() }, { label: 'Post now', kind: 'primary', icon: 'send', onClick: () => save({ post: true }) }];
+      : [{ label: 'Cancel', kind: 'ghost' }, { label: 'Save', kind: '', icon: 'save', onClick: () => save() }, { label: 'Post now', kind: 'primary', icon: 'send', onClick: () => save({ post: true }) }];
+
+    const form = [
+      FeatureKit.section(
+        { icon: 'hash', title: 'Where it posts', hint: posted ? "It's already posted, so it stays in its channel. Saving updates the post." : null },
+        FeatureKit.where(draft.botId, draft.guildId, draft.guildName || scope.name),
+        FeatureKit.pair(field('Channel', channelSel), field('Ping', pingSel)),
+      ),
+      FeatureKit.section(
+        { icon: 'gift', title: 'The prize' },
+        field('Prize', input(draft, 'prize', { maxlength: 200, placeholder: 'e.g. 1 month of Discord Nitro' })),
+        field('Text (optional)', input(draft, 'description', { rows: 3, maxlength: 2000, placeholder: 'How to claim it, rules…' }), 'Discord formatting works: **bold**, *italics*, [links](https://…) and more.'),
+        FeatureKit.pair(field('Ran by (optional)', input(draft.ranBy, 'name', { maxlength: 248, placeholder: 'e.g. Meg (mod)' }), 'Shown at the top as "Ran by …".'), field('Ran by picture (link)', input(draft.ranBy, 'icon', { placeholder: 'https://…', maxlength: 2048 }), 'A small round picture next to it.')),
+      ),
+      FeatureKit.section(
+        { icon: 'crown', title: 'Entering and winning' },
+        FeatureKit.pair(field('Winners', winnersInput, `1 to ${GIVEAWAY_MAX_WINNERS}`), field('Enter by', endsInput, "The winners are picked then, at your PC's time.")),
+        FeatureKit.pair(
+          field('Who can win', roleSel, 'Anyone can enter, but only members with this role can be picked.'),
+          field('Enter with', h('div', { class: 'row' }, emojiBtn), posted ? 'Members already react with it, so it stays.' : 'Members react with this to enter. Server emojis work too.'),
+        ),
+      ),
+      FeatureKit.section(
+        { icon: 'layout', title: 'Card look', hint: 'Optional: colour, pictures, fields and a footer' },
+        h('div', { class: 'ann-pair ann-pair-color' }, field('Footer', input(draft, 'footer', { maxlength: 2048, placeholder: 'Small text at the bottom of the card' })), field('Colour', colour)),
+        field('Big picture', imageHost),
+        field('Small picture, top right (link)', input(draft, 'thumbnail', { placeholder: 'https://…', maxlength: 2048 })),
+      ),
+      FeatureKit.section({ icon: 'rows', title: 'Fields', hint: 'Titled blocks of text on the card', control: fieldsKit.add }, fieldsKit.host),
+      posted
+        ? null
+        : FeatureKit.section(
+            { icon: 'calendar', title: 'Post it later', hint: 'Scheduled giveaways are posted while this app is open or in the tray, or by your mod portal with Run 24/7. Winners are picked the same way.', toggle: [draft.start.on, (v) => { draft.start.on = v; }] },
+            field('Post on', startInput),
+          ),
+    ].filter(Boolean);
 
     return openModal({
       title: existing ? `Edit "${existing.prize}"` : 'New giveaway',
       wide: 'xl',
       dismissable: false,
-      body: h(
-        'div',
-        { class: 'rr-editor welcome-editor' },
-        h(
-          'div',
-          { class: 'stack', style: { gap: '14px' } },
-          h('div', { class: 'grid cols-2', style: { gap: '12px' } }, field('Bot', botSel), field('Server', guildSel)),
-          h('div', { class: 'grid cols-2', style: { gap: '12px' } }, field('Post in', channelSel), field('Ping', pingSel)),
-          posted ? h('p', { class: 'hint', style: { margin: 0 } }, "It's already posted, so it stays in its channel. Saving updates the post.") : null,
-          field('Prize', input(draft, 'prize', { maxlength: 200, placeholder: 'e.g. 1 month of Discord Nitro' })),
-          h('div', { class: 'grid cols-2', style: { gap: '12px' } }, field('Ran by (optional)', input(draft.ranBy, 'name', { maxlength: 248, placeholder: 'e.g. Meg (mod)' }), 'Shown at the top as "Ran by …".'), field('Ran by picture (link)', input(draft.ranBy, 'icon', { placeholder: 'https://…', maxlength: 2048 }), 'A small round picture next to it.')),
-          field('Text (optional)', input(draft, 'description', { rows: 3, maxlength: 2000, placeholder: 'How to claim it, rules…' }), 'Discord formatting works: **bold**, *italics*, [links](https://…) and more.'),
-          h('div', { class: 'grid cols-2', style: { gap: '12px' } }, field('Winners', winnersInput, `1 to ${GIVEAWAY_MAX_WINNERS}`), field('Enter by', endsInput, "The winners are picked then, at your PC's time.")),
-          field('Who can win', roleSel, 'Anyone can enter, but only members with this role can be picked.'),
-          h('div', { class: 'grid cols-2', style: { gap: '12px' } }, field('Enter with', emojiField, posted ? 'Members already react with it, so it stays.' : 'Members react with this to enter. Server emojis work too.'), field('Colour', colour)),
-          h(
-            'div',
-            { class: 'ticket-section' },
-            h('div', { class: 'ticket-section-title' }, 'More on the card (optional)'),
-            h('div', { class: 'row' }, h('div', { class: 'label grow' }, 'Fields'), addField),
-            fieldsHost,
-            field('Big picture', imageHost),
-            field('Small picture, top right (link)', input(draft, 'thumbnail', { placeholder: 'https://…', maxlength: 2048 })),
-            field('Footer', input(draft, 'footer', { maxlength: 2048, placeholder: 'Small text at the bottom of the card' })),
-          ),
-          posted ? null : h('div', { class: 'ticket-section' }, switchEl(draft.start.on, (v) => { draft.start.on = v; startBox.style.display = v ? '' : 'none'; }, 'Post it later'), startBox, h('p', { class: 'hint', style: { margin: 0 } }, 'Scheduled giveaways are posted while this app is open or in the tray, or by your mod portal with Run 24/7. Winners are picked the same way.')),
-        ),
-        h('div', null, h('div', { class: 'label', style: { marginBottom: '8px' } }, 'Preview'), preview),
-      ),
+      body: FeatureKit.editor('giveaways', form, FeatureKit.previewCol('Preview', preview)),
       actions,
     });
   },

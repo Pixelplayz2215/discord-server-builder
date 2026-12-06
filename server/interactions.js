@@ -11,6 +11,7 @@ const crypto = require('crypto');
 const { purgeMessages, lockWithNotice } = require('../src/main/builder');
 const { DURATIONS, DELETE_WINDOWS, SLOWMODES, MAX_ROLE_PAIRS, labelFor } = require('../src/main/commands');
 const { auditReason, P } = require('./guard');
+const Levels = require('../src/main/levels');
 const { createCases, notifyUser, banMessage, unbanMessage, UNBAN_UNTOLD, warnMember, TYPES, escapeMarkdown, avatarUrl } = require('../src/main/cases');
 const { normalizePoll, pollMessage, parseEmojiInput, emojiChoices, MAX_OPTIONS } = require('../src/main/polls');
 const { emojiPath, normalizePanel, panelMessage } = require('../src/main/reactionroles');
@@ -32,6 +33,7 @@ const CAN = { ADD_REACTIONS: 1n << 6n, VIEW_CHANNEL: 1n << 10n, SEND_MESSAGES: 1
 const EMOJI_BOXES = { poll: /^emoji\d$/, giveaway: /^emoji$/, reactionroles: /^emoji\d$/ };
 
 const fail = (message, status = 400) => Object.assign(new Error(message), { status });
+const num = (n) => Number(n || 0).toLocaleString('en-US');
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
 const lines = (...parts) => parts.filter(Boolean).join(' ');
 
@@ -424,7 +426,47 @@ function createInteractions({ rest, guard, tickets = null, verify = null, always
       always.adopt('panel', ctx.guildId, { ...panel, id: crypto.randomUUID(), messageId: message.id, source: 'command', by: { name: ctx.shownAs.name }, createdAt: Date.now() });
       return `🎭 Posted your reaction roles: ${messageLink(ctx, message.id)}`;
     },
+
+    // Level up: XP is counted here while the server has Run 24/7 and Level up on.
+    async rank(ctx) {
+      const lv = levelsHere(ctx);
+      const target = ctx.options.member ? String(ctx.options.member) : ctx.user.id;
+      const self = target === ctx.user.id;
+      const user = ctx.resolved.users?.[target] || (self ? ctx.user : null);
+      if (user?.bot) throw fail("Bots don't earn XP.");
+      const r = Levels.rankOf(lv.table, target);
+      if (!r.xp) return self ? "You haven't earned any XP yet. Chat in the server to start levelling up!" : `<@${target}> hasn't earned any XP yet.`;
+      const name = ctx.resolved.members?.[target]?.nick || user?.global_name || user?.username || r.name || 'Member';
+      const role = Levels.milestoneFor(lv.settings, r.level);
+      const next = lv.settings.milestones.find((m) => m.level > r.level);
+      const description = [
+        r.max ? '🏆 **Max level reached!**' : `${Levels.progressBar(r.into, r.needed)}\n**${num(r.into)} / ${num(r.needed)} XP** to Level ${r.level + 1}`,
+        `Rank **#${r.rank}** of ${num(r.total)} · ${num(r.xp)} XP in total`,
+        role ? `Level role: <@&${role.roleId}>` : null,
+        next ? `Next level role: **${escapeMarkdown(next.name)}** at Level ${next.level}` : null,
+      ];
+      return { embeds: [{ color: role?.color || 0x0bbfbc, author: { name: `${name} · Level ${r.level}`, ...(user ? { icon_url: avatarUrl(user, 64) } : {}) }, description: description.filter(Boolean).join('\n') }] };
+    },
+
+    async leaderboard(ctx) {
+      const lv = levelsHere(ctx);
+      const top = Levels.leaderboard(lv.table, 10);
+      if (!top.length) return 'Nobody has earned XP yet. Chat in the server to get on the board!';
+      const medals = ['🥇', '🥈', '🥉'];
+      const rows = top.map((m, i) => `${medals[i] || `**${m.rank}.**`} <@${m.id}> · Level ${m.level} · ${num(m.xp)} XP`);
+      const me = Levels.rankOf(lv.table, ctx.user.id);
+      if (me.rank > top.length) rows.push('', `You: **#${me.rank}** · Level ${me.level} · ${num(me.xp)} XP`);
+      return { embeds: [{ color: 0x0bbfbc, title: '🏆 Leaderboard', description: rows.join('\n'), footer: { text: `${num(me.total)} member${me.total === 1 ? ' has' : 's have'} XP · /rank shows your progress` } }] };
+    },
   };
+
+  // The server's XP and Level up settings, or why /rank and /leaderboard can't answer.
+  function levelsHere(ctx) {
+    const lv = always?.levels?.(ctx.guildId);
+    if (lv) return lv;
+    if (always?.runs(ctx.guildId)) throw fail("Level up isn't on in this server. The server owner can turn it on in the app (Community → Level up).");
+    throw fail("XP in this server is counted by the owner's app, so /rank and /leaderboard only work with Run 24/7 on. The owner can turn it on on the app's Home page.");
+  }
 
   // Suggestions while someone types in an emoji box (/poll, /giveaway, /reactionroles).
   async function suggest(interaction) {
