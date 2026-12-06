@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+## 2.0.0 (2026-12-06)
+
 - **Version 2.0: a new look and a new way around the app.** Every screen was redesigned. The look is calmer, with flat panels, Inter text and Space Grotesk for headings and big numbers, and each Community feature has its own colour. Your settings carry over: if you were on the v1 defaults you move to the new **Studio** theme (Pixelplayz is still there in Settings), and the size, text size and anything else you changed stay as they are.
 - **Pick a server once.** A new sidebar replaces the icon rail. The switcher at the top lists every bot with its servers. Once you pick one, the whole sidebar is about that server: its pages, then the Community features, each with a dot showing whether it's on (or needs a look). The app opens on the server you used last.
 - **Server dashboard.** Each server now opens on a dashboard: a big tile with the server's members, how many are online and whether it runs 24/7, then a tile per Community feature in its colour showing whether it's on and what it's doing (members with XP, scheduled announcements, running giveaways, open polls, alerts…). Anything that needs a look is listed at the top, and the server's own pages are a click away.
