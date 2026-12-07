@@ -6,7 +6,10 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+## 2.0.2 (2026-12-06)
+
 - **Role mentions fix themselves.** Writing a role like a member, <@ID> instead of <@&ID>, showed as raw text in Discord and as @member in the preview. When you save an announcement, giveaway, welcome message, poll, reaction role message, ticket panel, Level up message or social alert, a <@ID> that belongs to one of the server's roles is now saved as that role, and the announcement preview shows it as the role straight away. Roles in the text still don't ping anyone; only the Ping option does.
+
 ## 2.0.1 (2026-12-06)
 
 - **Log in with Instagram.** If Meta won't generate an Instagram token for you (for example, because your business portfolio is restricted), connect your account with **Log in with Instagram** on Social alerts → Accounts instead. It needs no business portfolio: paste your Meta app's Instagram app ID and secret once, add the redirect address the app shows in Meta, and log in to Instagram in your browser. The app gets the token itself and renews it every week. The steps in the app were rewritten for both ways of connecting. Instagram sends you back through your mod portal, so press Sync fork on GitHub first; with an older portal, paste the address your browser ends up on instead.
