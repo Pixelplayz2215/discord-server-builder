@@ -72,8 +72,10 @@ function mdNode(kind, m, opts) {
       return h('img', { class: 'emoji-img md-emoji', src: `https://cdn.discordapp.com/emojis/${m[3]}.${m[1] ? 'gif' : 'png'}?size=48`, alt: `:${m[2]}:`, title: `:${m[2]}:` });
     case 'mention': {
       if (m[1] === '#') return h('span', { class: 'rr-mention' }, `#${opts.channels?.find((c) => c.id === m[2])?.name || 'channel'}`);
-      if (m[1] === '@&') {
-        const role = opts.roles?.find((r) => r.id === m[2]);
+      // A role written like a member (<@ID>) is saved as <@&ID> (main.js fixes it), so it shows as the role.
+      const asRole = m[1] !== '@&' && opts.roles?.find((r) => r.id === m[2]);
+      if (m[1] === '@&' || asRole) {
+        const role = asRole || opts.roles?.find((r) => r.id === m[2]);
         return h('span', { class: 'rr-mention', style: role?.color ? { color: roleColor(role) } : null }, `@${role?.name || 'role'}`);
       }
       return h('span', { class: 'rr-mention' }, `@${opts.users?.find((u) => u.id === m[2])?.name || 'member'}`);

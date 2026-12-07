@@ -2888,6 +2888,54 @@ const handlers = {
   }),
 };
 
+/* ---------- Role mentions written like a member's ---------- */
+// <@ID> with a role's ID shows as raw text in Discord (it's the format for a member); a role needs
+// <@&ID>. Every save that takes message text fixes that first, using the server's roles, so the
+// saved text is right in Discord and on the 24/7 portal. A member's ID is never a role's, so real
+// member mentions are left alone; <@server ID> (@everyone's role) is too.
+const mentionRoles = new Map(); // `${botId}:${guildId}` -> { at, ids }
+async function roleIdsOf(botId, guildId) {
+  const key = `${botId}:${guildId}`;
+  const cached = mentionRoles.get(key);
+  if (cached && Date.now() - cached.at < 120000) return cached.ids;
+  const roles = await restFor(botId).request('GET', `/guilds/${guildId}/roles`).catch(() => []);
+  const ids = new Set(roles.map((r) => r.id).filter((id) => id !== guildId));
+  mentionRoles.set(key, { at: Date.now(), ids });
+  return ids;
+}
+
+function fixRoleMentions(value, ids) {
+  if (typeof value === 'string') return value.replace(/<@!?(\d{15,21})>/g, (m, id) => (ids.has(id) ? `<@&${id}>` : m));
+  if (Array.isArray(value)) return value.map((v) => fixRoleMentions(v, ids));
+  if (value && typeof value === 'object') return Object.fromEntries(Object.entries(value).map(([k, v]) => [k, fixRoleMentions(v, ids)]));
+  return value;
+}
+
+// handler -> [which argument has the text, where its bot and server are]
+const MENTION_SAVES = {
+  'announce:save': [1],
+  'giveaways:save': [1],
+  'polls:save': [1],
+  'rr:save': [1],
+  'tickets:save': [1],
+  'autoroles:save': [1],
+  'levels:save': [1],
+  'welcome:save': [2, (args) => [args[0], args[1]]],
+  'social:saveAlert': [0, (args) => [args[0]?.botId, args[0]?.guildId]],
+};
+for (const [name, [at, where = (args) => [args[0], args[1]?.guildId]]] of Object.entries(MENTION_SAVES)) {
+  const save = handlers[name];
+  if (!save) continue;
+  handlers[name] = async (...args) => {
+    const [botId, guildId] = where(args);
+    if (args[at] && store.getBot(botId) && !isMod(botId) && /^\d{15,21}$/.test(String(guildId || ''))) {
+      const ids = await roleIdsOf(botId, String(guildId));
+      if (ids.size) args[at] = fixRoleMentions(args[at], ids);
+    }
+    return save(...args);
+  };
+}
+
 for (const [channel, fn] of Object.entries(handlers)) {
   ipcMain.handle(channel, async (_event, ...args) => {
     try {
