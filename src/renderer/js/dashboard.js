@@ -94,9 +94,11 @@ const DashboardPage = {
       autoroles: (s) => (s.on ? ['On', [s.roles ? plural(s.roles, 'role') + ' on join' : null, s.verify ? 'Verify button' : null].filter(Boolean).join(' · ')] : ['Off', 'Roles on join, and a Verify button']),
       stats: (s) => (s.on ? ['On', 'Live counter channels'] : ['Off', 'Live member, bot and role counts']),
       logs: (s) => (s.on ? ['On', 'Joins, bans, edits and more in a log channel'] : ['Off', 'Post what happens to a log channel']),
+      translate: (s) => (s.on ? ['On', 'Messages in other languages get a translation'] : [s.set ? 'Paused' : 'Off', 'Translate messages in other languages']),
     };
     const isOn = (id, s) => !!s.on || (['announce', 'tickets', 'reactionroles'].includes(id) && s.count > 0);
-    const order = ['levels', 'welcome', 'social', 'announce', 'giveaways', 'polls', 'tickets', 'reactionroles', 'autoroles', 'stats', 'logs'];
+    // (Server logs is under the Server section's Logs link, which keeps this grid even.)
+    const order = ['levels', 'welcome', 'social', 'announce', 'giveaways', 'polls', 'tickets', 'reactionroles', 'autoroles', 'translate', 'stats'];
     // The big tile is the first feature that's on (Level up when none is).
     const big = order.find((id) => id !== 'logs' && isOn(id, f[id] || {})) || 'levels';
     return [big, ...order.filter((id) => id !== big)].map((id) => {

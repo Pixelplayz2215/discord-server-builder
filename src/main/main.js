@@ -21,6 +21,7 @@ const tickets = require('./tickets');
 const stats = require('./stats');
 const autoRoles = require('./autoroles');
 const levels = require('./levels');
+const translate = require('./translate');
 const verifyLock = require('./verifylock');
 const announce = require('./announce');
 const giveaways = require('./giveaways');
@@ -318,6 +319,7 @@ function presenceFor(botId) {
       welcomerFor(botId).handle(type, data);
       autoRolesFor(botId).handle(type, data)?.catch?.(() => {});
       levelsFor(botId).handle(type, data)?.catch?.(() => {});
+      translateFor(botId).handle(type, data)?.catch?.(() => {});
       statsFor(botId).handle(type, data);
       // Ticket buttons come here only when the bot has no interactions endpoint (no mod portal).
       if (type === 'INTERACTION_CREATE') answerInteraction(botId, data).catch(() => {});
@@ -720,6 +722,38 @@ function autoRolesFor(botId) {
   return autoRoleEngines.get(botId);
 }
 
+/* ---------- Auto-translate (messages in another language, while the app runs) ---------- */
+// Settings are kept per server in servers.json as translate; the optional DeepL key in social.json.
+// With 24/7 on, the portal translates instead (the key goes with the server's settings).
+const translateEngines = new Map(); // botId -> translator
+const translateProblems = new Map(); // `${botId}:${guildId}` -> latest problem
+const translateSettingsOf = (botId, guildId) => {
+  const s = store.getGuildConfig(botId, guildId).translate;
+  return s?.enabled ? s : null;
+};
+const translateOn = (botId) => store.listGuildConfigs().some(({ botId: b, config }) => b === botId && config.translate?.enabled);
+
+function translateFor(botId) {
+  if (!translateEngines.has(botId)) {
+    translateEngines.set(
+      botId,
+      translate.createTranslator({
+        rest: restFor(botId),
+        settingsFor: (guildId) => translateSettingsOf(botId, guildId),
+        deeplKey: () => store.getDeepLKey(),
+        report: (guildId, problem) => {
+          const key = `${botId}:${guildId}`;
+          if ((translateProblems.get(key) || null) === (problem || null)) return;
+          if (problem) translateProblems.set(key, problem);
+          else translateProblems.delete(key);
+          send('translate:changed', { botId, guildId });
+        },
+      }),
+    );
+  }
+  return translateEngines.get(botId);
+}
+
 /* ---------- Level up (XP for chatting, and level roles, while the app runs) ---------- */
 // Settings are kept per server in servers.json as levels; the XP in levels.json (store.readLevels).
 // With 24/7 on, the portal counts XP instead: turning it on hands the app's XP over in the server's
@@ -988,7 +1022,7 @@ function alwaysServerIds(botId) {
 }
 
 const alwaysBundle = (botId, guildId, on) =>
-  always.makeBundle({ guildId, config: store.getGuildConfig(botId, guildId), alerts: store.getSocial().alerts.filter((a) => a.botId === botId), bot: store.getBot(botId), youtubeKey: store.getYouTubeKey(), on });
+  always.makeBundle({ guildId, config: store.getGuildConfig(botId, guildId), alerts: store.getSocial().alerts.filter((a) => a.botId === botId), bot: store.getBot(botId), youtubeKey: store.getYouTubeKey(), deeplKey: store.getDeepLKey(), on });
 
 // A signed request to the bot's portal.
 async function callPortal(botId, route, body = {}) {
@@ -1102,6 +1136,7 @@ function mergeAlways(botId, status) {
     const note = (map, key, problem) => (problem ? map.set(key, problem) : map.delete(key));
     note(autoRoleProblems, `${botId}:${guildId}`, problems.autoroles);
     note(levelProblems, `${botId}:${guildId}`, problems.levels);
+    note(translateProblems, `${botId}:${guildId}`, problems.translate);
     if (s.levels) portalLevelCounts.set(`${botId}:${guildId}`, s.levels.members);
     note(greetingProblems, `${botId}:${guildId}:welcome`, problems.welcome);
     note(greetingProblems, `${botId}:${guildId}:goodbye`, problems.goodbye);
@@ -1226,7 +1261,7 @@ async function alwaysReport(botId) {
 }
 
 // Whether a bot needs its gateway connection for server logs, reaction roles, polls or welcome cards.
-const needsGateway = (botId) => activeLogs(botId).length > 0 || watchesReactions(botId) || greetingsOn(botId) || autoRolesOn(botId) || levelsOn(botId) || countsMembers(botId) || answersTickets(botId);
+const needsGateway = (botId) => activeLogs(botId).length > 0 || watchesReactions(botId) || greetingsOn(botId) || autoRolesOn(botId) || levelsOn(botId) || translateOn(botId) || countsMembers(botId) || answersTickets(botId);
 
 // One gateway connection per bot: it keeps the bot online (when presence is on) and receives the
 // events for server logs, reaction roles and polls. With those on but presence off, it connects invisibly.
@@ -1244,14 +1279,16 @@ function syncConnection(botId) {
   const greetings = greetingsOn(botId) || autoRolesOn(botId) || countsMembers(botId);
   const ticketButtons = answersTickets(botId); // button presses arrive whatever the intents
   const leveling = levelsOn(botId); // messages, for XP
+  // Translating needs the messages' text: the Message Content Intent, when the Developer Portal allows it.
+  const translating = translateOn(botId) ? (bot.intents?.content ? translate.TRANSLATE_INTENTS : levels.LEVEL_INTENTS) : 0;
   const conn = presenceFor(botId);
   loggerFor(botId);
   loggers.get(botId).content = !!bot.intents?.content;
   // Joins and leaves need the Server Members Intent, asked for only when the Developer Portal allows it.
   const greetingIntents = greetings ? welcome.WELCOME_INTENTS.GUILDS | (bot.intents?.members ? welcome.WELCOME_INTENTS.GUILD_MEMBERS : 0) : 0;
-  conn.setIntents((logs.length ? logIntents(logs, bot.intents) : 0) | (reactions ? reactionRoles.RR_INTENTS : 0) | greetingIntents | (ticketButtons ? welcome.WELCOME_INTENTS.GUILDS : 0) | (leveling ? levels.LEVEL_INTENTS : 0));
+  conn.setIntents((logs.length ? logIntents(logs, bot.intents) : 0) | (reactions ? reactionRoles.RR_INTENTS : 0) | greetingIntents | (ticketButtons ? welcome.WELCOME_INTENTS.GUILDS : 0) | (leveling ? levels.LEVEL_INTENTS : 0) | translating);
   if (bot.presence?.enabled) conn.start(bot.presence);
-  else if (logs.length || reactions || greetings || ticketButtons || leveling) conn.start({ status: 'invisible', text: '' });
+  else if (logs.length || reactions || greetings || ticketButtons || leveling || translating) conn.start({ status: 'invisible', text: '' });
   else conn.stop();
 }
 
@@ -1822,8 +1859,71 @@ const handlers = {
       stats: { on: !!c.stats, problem: statsState.get(key)?.problem || null },
       social: { on: alerts.length > 0, count: alerts.length, platforms: [...new Set(alerts.map((a) => a.platform))], problem: first(...alerts.map((a) => a.state?.problem)) },
       logs: { on: !!c.logs?.enabled, problem: logErrors.get(key) || null },
+      translate: { on: !!c.translate?.enabled, set: !!c.translate, problem: translateProblems.get(key) || null },
     };
     return { botId, guildId: id, always: alwaysOn(botId), features };
+  },
+
+  /* ---------- Auto-translate ---------- */
+  // A server's settings (null until it's set up) and what the page needs to say about them.
+  'translate:get': (botId, guildId) => {
+    const id = snowflake(guildId, 'server');
+    const bot = store.getBot(botId);
+    if (!bot || isMod(botId)) throw new Error('Pick one of your bots.');
+    const onPortal = alwaysOn(botId);
+    const status = alwaysStatus.get(botId)?.status;
+    const key = store.getDeepLKey();
+    return {
+      settings: store.getGuildConfig(botId, id).translate || null,
+      problem: translateProblems.get(`${botId}:${id}`) || null,
+      contentIntent: !!bot.intents?.content,
+      runsOn: onPortal ? 'portal' : 'app',
+      portalOutdated: onPortal && !!status && !status.features?.includes('translate'),
+      deepl: { hasKey: !!key, hint: key ? key.slice(-6) : '' },
+      targets: translate.TARGETS,
+    };
+  },
+
+  'translate:save': (botId, input) => {
+    if (!store.getBot(botId)) throw new Error('That bot is no longer in the app.');
+    if (isMod(botId)) ownerOnly();
+    const s = translate.normalizeSettings(input);
+    if (!s.guildId) throw new Error('Pick the server.');
+    store.setGuildConfig(botId, s.guildId, { translate: s });
+    translateProblems.delete(`${botId}:${s.guildId}`);
+    syncConnection(botId);
+    return handlers['translate:get'](botId, s.guildId);
+  },
+
+  'translate:remove': (botId, guildId) => {
+    if (isMod(botId)) ownerOnly();
+    const id = snowflake(guildId, 'server');
+    store.setGuildConfig(botId, id, { translate: null });
+    translateProblems.delete(`${botId}:${id}`);
+    syncConnection(botId);
+    return handlers['translate:get'](botId, id);
+  },
+
+  // Saves a DeepL key after checking it; returns this month's usage. With 24/7 on, it goes to the
+  // portal with the next save of each bot's settings.
+  'translate:setKey': async (key) => {
+    const usage = await translate.checkDeepLKey(key, fetch);
+    store.setDeepLKey(usage.key);
+    for (const bot of store.listBots()) if (alwaysOn(bot.id)) scheduleAlwaysSave(bot.id, 500);
+    return { used: usage.used, limit: usage.limit, hint: usage.key.slice(-6) };
+  },
+
+  'translate:removeKey': () => {
+    store.setDeepLKey('');
+    for (const bot of store.listBots()) if (alwaysOn(bot.id)) scheduleAlwaysSave(bot.id, 500);
+  },
+
+  // Translates some text the way the bot would, for the page's "Try it" box.
+  'translate:test': async (text, target = 'en') => {
+    const clean = translate.cleanText(text).slice(0, 1500);
+    if (!clean) throw new Error('Type something to translate.');
+    const result = await translate.translateText(clean, Object.hasOwn(translate.TARGETS, target) ? target : 'en', { deeplKey: store.getDeepLKey(), fetchImpl: fetch });
+    return { ...result, sourceName: translate.languageName(result.source), skipped: translate.looksLikeTarget(clean, target) };
   },
 
   /* ---------- Level up ---------- */

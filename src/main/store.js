@@ -139,11 +139,29 @@ const store = {
   // Social alerts, the Twitch account, the YouTube API key and the connected Instagram accounts. The
   // Twitch and Instagram tokens and the API key are encrypted like bot tokens and never leave the main process.
   getSocial() {
-    const { twitchTokens, youtubeKey, instagramTokens, instagramApp, ...social } = readJson('social.json', {});
+    const { twitchTokens, youtubeKey, instagramTokens, instagramApp, deeplKey, ...social } = readJson('social.json', {});
     return { clientId: '', account: null, alerts: [], instagram: [], ...social };
   },
 
   // The tokens of connected Instagram accounts, by account ID: { token, renewedAt, expiresAt, triedAt }.
+  // Auto-translate's DeepL API key (optional), encrypted like the tokens.
+  getDeepLKey() {
+    const record = readJson('social.json', {}).deeplKey;
+    if (!record) return '';
+    try {
+      return decrypt(record);
+    } catch {
+      return '';
+    }
+  },
+
+  setDeepLKey(key) {
+    const all = readJson('social.json', {});
+    if (key) all.deeplKey = encrypt(key);
+    else delete all.deeplKey;
+    writeJson('social.json', all);
+  },
+
   // The owner's Instagram app ({ appId, secret }) for Log in with Instagram, encrypted like the tokens.
   getInstagramApp() {
     const record = readJson('social.json', {}).instagramApp;

@@ -63,13 +63,13 @@ function checkSigned(token, body, headers, now = Date.now()) {
 
 /* ---------- What the portal gets for a server ---------- */
 const hasAny = (b) =>
-  !!(b.autoroles?.enabled || b.greetings?.welcome?.enabled || b.greetings?.goodbye?.enabled || b.reactionRoles?.length || b.polls?.some((p) => !p.ended) || b.stats || b.logs?.enabled || b.announcements?.some((a) => a.schedule?.on) || b.giveaways?.some(giveawayOpen) || b.levels?.enabled || b.alerts?.length);
+  !!(b.autoroles?.enabled || b.greetings?.welcome?.enabled || b.greetings?.goodbye?.enabled || b.reactionRoles?.length || b.polls?.some((p) => !p.ended) || b.stats || b.logs?.enabled || b.announcements?.some((a) => a.schedule?.on) || b.giveaways?.some(giveawayOpen) || b.levels?.enabled || b.translate?.enabled || b.alerts?.length);
 
 // A giveaway the portal still has to post or draw.
 const giveawayOpen = (g) => !g.endedAt && (g.messageId || g.start?.on);
 
 // One server's settings from the app's saved config. alerts: this server's YouTube alerts.
-function makeBundle({ guildId, config = {}, alerts = [], bot = {}, youtubeKey = '', on = true, now = Date.now() }) {
+function makeBundle({ guildId, config = {}, alerts = [], bot = {}, youtubeKey = '', deeplKey = '', on = true, now = Date.now() }) {
   const bundle = {
     v: VERSION,
     on,
@@ -85,6 +85,8 @@ function makeBundle({ guildId, config = {}, alerts = [], bot = {}, youtubeKey = 
     announcements: config.announcements || [],
     giveaways: config.giveaways || [],
     levels: config.levels || null,
+    translate: config.translate || null,
+    deeplKey: config.translate?.enabled ? deeplKey || '' : '',
     alerts: alerts.filter((a) => PORTAL_ALERTS.has(a.platform) && a.guildId === String(guildId)),
     youtubeKey: '',
   };
@@ -207,7 +209,7 @@ function mergeAlerts(alerts, botId, servers = {}) {
 }
 
 // What the portal counts for each server, as running totals in its saved state (state.activity).
-const ACTIVITY = ['welcome', 'goodbye', 'autoroles', 'reactionRoles', 'votes', 'announcements', 'giveaways', 'youtube', 'logs', 'levels'];
+const ACTIVITY = ['welcome', 'goodbye', 'autoroles', 'reactionRoles', 'votes', 'announcements', 'giveaways', 'youtube', 'logs', 'levels', 'translations'];
 
 // What the portal did between two of its running totals. A total that went down started again
 // from 0 (its saved state was lost), so all of it is new.

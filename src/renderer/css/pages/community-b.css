@@ -272,3 +272,13 @@
 .so-preview-cap:first-of-type { margin-top: 2px; }
 /* Log in with Instagram: the redirect address to add in Meta. */
 .so-redirect { display: block; padding: 8px 10px; border-radius: var(--radius-xs); background: var(--bg-2); border: 1px solid var(--border); font-size: calc(12.5rem / 14); word-break: break-all; user-select: all; }
+
+/* Auto-translate */
+.tr-example .rr-text { margin-bottom: 4px; }
+.tr-avatar { width: 20px; height: 20px; border-radius: 50%; background: #e8a33d; flex-shrink: 0; }
+.tr-reply-line { font-size: 11px; color: #949ba4; margin: 6px 0 2px; }
+.tr-embed-author { font-size: 12.5px; }
+.tr-footer { margin-top: 6px; font-size: 11px; color: #949ba4; }
+.tr-try-out:empty { display: none; }
+.tr-try-out { padding: 12px 14px; border-radius: var(--radius-sm); background: var(--bg-2); border: 1px solid var(--border); }
+.tr-try-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }

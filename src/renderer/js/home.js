@@ -843,6 +843,7 @@ const HomePage = {
       ['youtube', 'YouTube post', 'YouTube posts'],
       ['logs', 'log entry', 'log entries'],
       ['levels', 'level up', 'level ups'],
+      ['translations', 'translation', 'translations'],
     ];
     return words.filter(([key]) => counts[key] > 0).map(([key, one, many]) => `${fmtNum(counts[key])} ${counts[key] === 1 ? one : many}`);
   },

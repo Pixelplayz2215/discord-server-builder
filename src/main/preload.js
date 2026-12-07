@@ -16,7 +16,7 @@ const INVOKE = new Set([
   'welcome:list', 'welcome:save', 'welcome:remove', 'welcome:test', 'welcome:pickBackground', 'welcome:image',
   'tickets:list', 'tickets:save', 'tickets:delete', 'tickets:history', 'tickets:transcript', 'tickets:saveTranscript',
   'stats:list', 'stats:save', 'stats:remove', 'stats:refresh',
-  'autoroles:list', 'autoroles:save', 'autoroles:remove', 'autoroles:giveExisting', 'community:status', 'levels:list', 'levels:save', 'levels:remove', 'levels:board', 'levels:syncRoles', 'levels:reset', 'levels:scan', 'levels:stopScan', 'verifylock:plan', 'verifylock:lock', 'verifylock:unlock',
+  'autoroles:list', 'autoroles:save', 'autoroles:remove', 'autoroles:giveExisting', 'community:status', 'translate:get', 'translate:save', 'translate:remove', 'translate:setKey', 'translate:removeKey', 'translate:test', 'levels:list', 'levels:save', 'levels:remove', 'levels:board', 'levels:syncRoles', 'levels:reset', 'levels:scan', 'levels:stopScan', 'verifylock:plan', 'verifylock:lock', 'verifylock:unlock',
   'announce:list', 'announce:save', 'announce:send', 'announce:update', 'announce:delete', 'announce:pickImage', 'announce:image',
   'giveaways:list', 'giveaways:save', 'giveaways:post', 'giveaways:end', 'giveaways:reroll', 'giveaways:delete', 'giveaways:entries',
   'always:status', 'always:enable', 'always:disable',
@@ -27,7 +27,7 @@ const INVOKE = new Set([
   'update:check', 'update:install',
   'open:external', 'app:info',
 ]);
-const EVENTS = new Set(['presence:state', 'builder:event', 'update:progress', 'update:available', 'update:open', 'stats:changed', 'autoroles:progress', 'levels:progress', 'levels:changed', 'levels:scan', 'verifylock:progress', 'announce:changed', 'giveaways:changed', 'rr:changed', 'cases:error', 'cases:announceError', 'cases:untold', 'raid:progress', 'backup:event', 'backups:changed', 'social:changed', 'social:instagramLogin', 'polls:changed', 'always:changed']);
+const EVENTS = new Set(['presence:state', 'builder:event', 'update:progress', 'update:available', 'update:open', 'stats:changed', 'autoroles:progress', 'levels:progress', 'levels:changed', 'translate:changed', 'levels:scan', 'verifylock:progress', 'announce:changed', 'giveaways:changed', 'rr:changed', 'cases:error', 'cases:announceError', 'cases:untold', 'raid:progress', 'backup:event', 'backups:changed', 'social:changed', 'social:instagramLogin', 'polls:changed', 'always:changed']);
 
 contextBridge.exposeInMainWorld('bridge', {
   // Read synchronously so theme.js can style the page before its first paint.

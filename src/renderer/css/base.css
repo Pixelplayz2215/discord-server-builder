@@ -89,6 +89,7 @@
   --f-polls: #22b8e6;
   --f-stats: #9bd43c;
   --f-social: #f0506e;
+  --f-translate: #e255d1;
 
   /* Size */
   --radius: calc(16px * var(--round));
@@ -123,6 +124,7 @@
   --f-polls: #0f8fbb;
   --f-stats: #5c9410;
   --f-social: #d43656;
+  --f-translate: #b0309f;
 }
 
 /* Greyscale smoothing thins dark text on light backgrounds until it reads as pale grey: light themes

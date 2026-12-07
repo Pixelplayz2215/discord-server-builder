@@ -9,7 +9,8 @@
 // src/main/tickets.js and Verify buttons to src/main/autoroles.js.
 const crypto = require('crypto');
 const { purgeMessages, lockWithNotice } = require('../src/main/builder');
-const { DURATIONS, DELETE_WINDOWS, SLOWMODES, MAX_ROLE_PAIRS, labelFor } = require('../src/main/commands');
+const { DURATIONS, DELETE_WINDOWS, SLOWMODES, MAX_ROLE_PAIRS, labelFor, REPLY_TRANSLATED, MESSAGE_COMMAND } = require('../src/main/commands');
+const Translate = require('../src/main/translate');
 const { auditReason, P } = require('./guard');
 const Levels = require('../src/main/levels');
 const { createCases, notifyUser, banMessage, unbanMessage, UNBAN_UNTOLD, warnMember, TYPES, escapeMarkdown, avatarUrl } = require('../src/main/cases');
@@ -19,7 +20,7 @@ const announce = require('../src/main/announce');
 const giveaways = require('../src/main/giveaways');
 
 const INTERACTION = { PING: 1, COMMAND: 2, COMPONENT: 3, AUTOCOMPLETE: 4, MODAL: 5 };
-const RESPONSE = { PONG: 1, MESSAGE: 4, DEFERRED: 5, CHOICES: 8 };
+const RESPONSE = { PONG: 1, MESSAGE: 4, DEFERRED: 5, CHOICES: 8, MODAL: 9 };
 const EPHEMERAL = 1 << 6;
 const THREAD_TYPES = new Set([10, 11, 12]);
 const MAX_CLOCK_SKEW_S = 300;
@@ -67,7 +68,7 @@ const reply = (content) => ({ status: 200, body: { type: RESPONSE.MESSAGE, data:
 // caseLog: the portal's shared case log (one is made if it isn't passed). tickets and verify answer
 // ticket buttons and forms and Verify buttons, when given. always: 24/7, which keeps giveaways and
 // reaction roles made with commands; without it those two commands say to turn 24/7 on.
-function createInteractions({ rest, guard, tickets = null, verify = null, always = null, caseLog = createCases(rest, { botId: once(async () => (await rest.request('GET', '/users/@me')).id) }) }) {
+function createInteractions({ rest, guard, tickets = null, verify = null, always = null, fetchImpl = fetch, caseLog = createCases(rest, { botId: once(async () => (await rest.request('GET', '/users/@me')).id) }) }) {
   const application = once(async () => {
     const app = await rest.request('GET', '/applications/@me');
     return { id: app.id, key: publicKey(app.verify_key) };
@@ -458,7 +459,92 @@ function createInteractions({ rest, guard, tickets = null, verify = null, always
       if (me.rank > top.length) rows.push('', `You: **#${me.rank}** · Level ${me.level} · ${num(me.xp)} XP`);
       return { embeds: [{ color: 0x0bbfbc, title: '🏆 Leaderboard', description: rows.join('\n'), footer: { text: `${num(me.total)} member${me.total === 1 ? ' has' : 's have'} XP · /rank shows your progress` } }] };
     },
+
+    // /translate: what a member typed (any language), sent in the language they picked.
+    async translate(ctx) {
+      const target = String(ctx.options.language || '');
+      if (!Object.hasOwn(Translate.TARGETS, target)) throw fail('Pick a language from the list.');
+      const text = Translate.cleanText(ctx.options.text);
+      if (!text) throw fail('Type what to say.');
+      const replyTo = replyTarget(ctx, ctx.options.reply_to);
+      botCanPost(ctx, 'a translation');
+      if (replyTo && !(ctx.appPermissions & CAN.READ_HISTORY)) throw fail('The bot needs Read Message History in this channel to reply to a message.');
+      const result = await Translate.translateText(text, target, translateWith(ctx.guildId));
+      const sent = await rest.request('POST', `/channels/${ctx.channelId}/messages`, { body: translatedMessage(ctx, result, target, replyTo) });
+      return `🌐 Sent in ${Translate.TARGETS[target]}: ${messageLink(ctx, sent.id)}`;
+    },
   };
+
+  /* ---------- /translate and Reply in their language ---------- */
+  // DeepL when the owner saved a key for 24/7 (it comes with the server's settings), else Google.
+  const translateWith = (guildId) => ({ deeplKey: always?.deeplKey?.(guildId) || '', fetchImpl });
+
+  // A translated message, posted under the member's name (and as a reply to a message, when given).
+  function translatedMessage(ctx, result, target, replyTo) {
+    return {
+      embeds: [
+        {
+          color: 0x5b8def,
+          author: { name: `${ctx.shownAs.name} · in ${Translate.TARGETS[target] || Translate.languageName(target)}`, ...(ctx.shownAs.icon ? { icon_url: ctx.shownAs.icon } : {}) },
+          description: result.text.slice(0, 4000),
+          footer: { text: `Translated from ${Translate.languageName(result.source)}${result.via === 'deepl' ? ' · DeepL' : ''}` },
+        },
+      ],
+      ...(replyTo ? { message_reference: { message_id: replyTo, channel_id: ctx.channelId, fail_if_not_exists: false } } : {}),
+      allowed_mentions: { parse: [], replied_user: false },
+    };
+  }
+
+  // A message link or ID from the reply_to box, checked to be in this channel.
+  function replyTarget(ctx, input) {
+    const text = String(input || '').trim();
+    if (!text) return null;
+    const link = text.match(/discord(?:app)?\.com\/channels\/(\d+)\/(\d+)\/(\d+)/);
+    if (link && link[2] !== ctx.channelId) throw fail('Pick a message in this channel to reply to (Copy Message Link on it).');
+    const id = link ? link[3] : text;
+    if (!/^\d{15,21}$/.test(id)) throw fail("That isn't a message link or ID. Right-click the message → Copy Message Link, and paste that.");
+    return id;
+  }
+
+  // The text a member typed in the Reply in their language box.
+  const modalText = (interaction) => String(interaction.data?.components?.[0]?.components?.[0]?.value || '').trim();
+
+  // Opens the box to type a reply in, for Reply in their language (right-click a message → Apps).
+  function replyTranslatedBox(interaction) {
+    const target = interaction.data.resolved?.messages?.[interaction.data.target_id];
+    if (!target) return reply("Discord didn't say which message that was. Try again.");
+    const name = target.member?.nick || target.author?.global_name || target.author?.username || 'them';
+    return {
+      status: 200,
+      body: {
+        type: RESPONSE.MODAL,
+        data: {
+          custom_id: `tr:${target.id}`,
+          title: `Reply to ${name}`.slice(0, 45),
+          components: [{ type: 1, components: [{ type: 4, custom_id: 'text', label: 'Your reply (in any language)', style: 2, min_length: 1, max_length: 1000, required: true, placeholder: 'It is sent in the language their message is in.' }] }],
+        },
+      },
+    };
+  }
+
+  // The reply typed in that box: translated into the language of the message it answers, and posted as a reply.
+  async function replyTranslatedSubmit(interaction) {
+    const ctx = { ...contextFor({ ...interaction, data: { name: 'reply', options: [] } }) };
+    const targetId = interaction.data.custom_id.slice(3);
+    const text = Translate.cleanText(modalText(interaction));
+    if (!text) throw fail('Type your reply first.');
+    botCanPost(ctx, 'a translation');
+    const target = await rest.request('GET', `/channels/${ctx.channelId}/messages/${targetId}`).catch(() => null);
+    if (!target) throw fail("The bot can't read that message any more (it was deleted, or the bot needs Read Message History here).");
+    const theirs = Translate.cleanText(target.content);
+    if (!theirs) throw fail("That message has no text to work out its language from. Use /translate and pick the language instead.");
+    const detected = await Translate.translateText(theirs.slice(0, 500), 'en', translateWith(ctx.guildId));
+    const lang = detected.source.split('-')[0];
+    if (!lang) throw fail("Couldn't tell what language that message is in. Use /translate and pick the language instead.");
+    const result = await Translate.translateText(text, lang, translateWith(ctx.guildId));
+    const sent = await rest.request('POST', `/channels/${ctx.channelId}/messages`, { body: translatedMessage(ctx, result, lang, targetId) });
+    return `🌐 Replied in ${Translate.languageName(lang)}: ${messageLink(ctx, sent.id)}`;
+  }
 
   // The server's XP and Level up settings, or why /rank and /leaderboard can't answer.
   function levelsHere(ctx) {
@@ -507,12 +593,22 @@ function createInteractions({ rest, guard, tickets = null, verify = null, always
     }
     if (interaction.type === INTERACTION.PING) return { status: 200, body: { type: RESPONSE.PONG } };
     if (interaction.type === INTERACTION.AUTOCOMPLETE) return { status: 200, body: { type: RESPONSE.CHOICES, data: { choices: await suggest(interaction).catch(() => []) } } };
+    // The reply typed in the Reply in their language box: translated and posted after Discord is told to wait.
+    if (interaction.type === INTERACTION.MODAL && /^tr:\d{15,21}$/.test(interaction.data?.custom_id || '')) {
+      if (!interaction.guild_id || !interaction.member?.user) return reply('Use this in a server.');
+      return { status: 200, body: { type: RESPONSE.DEFERRED, data: { flags: EPHEMERAL } }, after: () => run(interaction, () => replyTranslatedSubmit(interaction)) };
+    }
     if (interaction.type === INTERACTION.COMPONENT || interaction.type === INTERACTION.MODAL) {
       const handled = (tickets && (await tickets.interaction(interaction))) || (verify && (await verify.interaction(interaction)));
       if (handled) return { status: 200, body: handled.response, after: handled.after };
       return reply("This mod portal doesn't know that button. The bot owner can update it (Sync fork on GitHub).");
     }
     if (interaction.type !== INTERACTION.COMMAND) return reply('The mod portal only handles slash commands.');
+    // Right-click a message → Apps → Reply in their language: a box to type the reply in.
+    if (interaction.data?.type === MESSAGE_COMMAND && interaction.data.name === REPLY_TRANSLATED) {
+      if (!interaction.guild_id || !interaction.member?.user) return reply('Use this in a server.');
+      return replyTranslatedBox(interaction);
+    }
     const handler = Object.hasOwn(handlers, interaction.data?.name) ? handlers[interaction.data.name] : null;
     if (!handler) return reply("This mod portal doesn't know that command yet. The bot owner can update it (Sync fork on GitHub).");
     if (!interaction.guild_id || !interaction.member?.user) return reply('Use this command in a server.');

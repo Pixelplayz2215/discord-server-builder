@@ -7,6 +7,7 @@ const COMMUNITY_PAGES = [
   ['welcome', 'Welcome & goodbye', 'door', 'Cards when members join or leave'],
   ['autoroles', 'Auto roles', 'userPlus', 'Roles on join, and a Verify button'],
   ['levels', 'Level up', 'trophy', 'XP for chatting, and level roles'],
+  ['translate', 'Auto-translate', 'languages', 'Translate messages in other languages'],
   ['reactionroles', 'Reaction roles', 'smile', 'Roles members pick by reacting'],
   ['tickets', 'Tickets', 'ticket', 'Private support channels'],
   ['announce', 'Announcements', 'post', 'Build, schedule and repeat posts'],
@@ -106,7 +107,7 @@ const Community = {
     } catch {
       // not remembered this time
     }
-    const pages = { welcome: WelcomePage, autoroles: AutoRolesPage, levels: LevelsPage, announce: AnnouncePage, giveaways: GiveawaysPage, reactionroles: ReactionRolesPage, tickets: TicketsPage, polls: PollsPage, stats: StatsPage, social: SocialPage };
+    const pages = { welcome: WelcomePage, autoroles: AutoRolesPage, levels: LevelsPage, translate: TranslatePage, announce: AnnouncePage, giveaways: GiveawaysPage, reactionroles: ReactionRolesPage, tickets: TicketsPage, polls: PollsPage, stats: StatsPage, social: SocialPage };
     const el = h('div', { class: 'community-page', 'data-page': page }, pages[page].render());
     el.style.setProperty('--feature', `var(--f-${page})`);
     return el;

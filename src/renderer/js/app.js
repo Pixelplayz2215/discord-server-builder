@@ -396,7 +396,7 @@ async function init() {
   });
   onEvent('builder:event', (event) => Builder.onEvent(event));
   // Anything that changes what a feature is doing refreshes the sidebar's dots and the dashboard.
-  for (const ev of ['levels:changed', 'announce:changed', 'giveaways:changed', 'polls:changed', 'rr:changed', 'social:changed', 'stats:changed', 'always:changed', 'backups:changed']) onEvent(ev, () => App.refreshStatus());
+  for (const ev of ['levels:changed', 'translate:changed', 'announce:changed', 'giveaways:changed', 'polls:changed', 'rr:changed', 'social:changed', 'stats:changed', 'always:changed', 'backups:changed']) onEvent(ev, () => App.refreshStatus());
 
   try {
     [App.bots, App.savedTemplates] = await Promise.all([api('bots:list'), api('templates:list')]);

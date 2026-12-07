@@ -20,6 +20,7 @@ const giveaways = require('../src/main/giveaways');
 const social = require('../src/main/social');
 const WelcomeCard = require('../src/shared/welcomecard');
 const Levels = require('../src/main/levels');
+const Translate = require('../src/main/translate');
 
 const EVERY = { announce: 5 * 1000, stats: 60 * 1000, social: 60 * 1000, reload: 10 * 60 * 1000, ping: 10 * 60 * 1000 };
 const SAVE_DELAY_MS = 30 * 1000;
@@ -27,7 +28,7 @@ const ACTIVITY_SAVE_DELAY_MS = 5 * 60 * 1000; // the running totals alone change
 const CATCH_UP_DELAY_MS = 5000;
 const MAX_FOUND_POLLS = 50;
 
-const FEATURES = ['giveaways', 'github', 'levels']; // what this portal runs beyond the first 24/7 release, so the app knows
+const FEATURES = ['giveaways', 'github', 'levels', 'translate']; // what this portal runs beyond the first 24/7 release, so the app knows
 // foundGiveaways and foundPanels: giveaways and reaction roles made with /giveaway and /reactionroles,
 // kept here until the app has them in its settings.
 const emptyState = () => ({ announcements: {}, giveaways: {}, foundGiveaways: [], foundPanels: [], polls: { found: [], counts: {}, forgotten: [] }, alerts: {}, activity: {}, levels: { members: {}, updatedAt: 0 } });
@@ -204,6 +205,15 @@ function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = f
     }
   };
 
+  // Auto-translate settings for a server with 24/7 and Auto-translate on, or null.
+  const translateSettingsOf = (guildId) => {
+    const b = bundleOf(guildId);
+    return b?.translate?.enabled ? Translate.normalizeSettings(b.translate) : null;
+  };
+
+  // The owner's DeepL key for /translate: the one saved with this server's settings, else any server's.
+  const deeplKey = (guildId) => servers.get(String(guildId))?.bundle?.deeplKey || active().map(([, s]) => s.bundle.deeplKey).find(Boolean) || '';
+
   // For /rank and /leaderboard: the server's XP table and Level up settings, or null when the portal
   // doesn't run Level up there.
   function levels(guildId) {
@@ -365,6 +375,15 @@ function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = f
         leveled: (guildId) => count(guildId, 'levels'),
         now,
       }),
+      translator: Translate.createTranslator({
+        rest,
+        settingsFor: translateSettingsOf,
+        deeplKey: () => active().map(([, s]) => s.bundle.deeplKey).find(Boolean) || '',
+        fetchImpl,
+        report: (guildId, p) => setProblem(`${guildId}:translate`, p),
+        translated: (guildId) => count(guildId, 'translations'),
+        now,
+      }),
       stats: stats.createStats({
         rest,
         settingsFor: () => active().filter(([, s]) => s.bundle.stats).map(([guildId, s]) => ({ guildId, settings: s.bundle.stats })),
@@ -404,6 +423,7 @@ function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = f
     engines.welcomer.handle(type, d);
     engines.autoRoles.handle(type, d)?.catch?.(() => {});
     engines.levels.handle(type, d)?.catch?.(() => {});
+    engines.translator.handle(type, d)?.catch?.(() => {});
     engines.stats.handle(type, d);
     // Connected: hand out roles for reactions made while it was away, and redraw polls.
     if (type === 'READY') setTimeout(() => catchUp().catch(() => {}), catchUpDelayMs);
@@ -461,7 +481,8 @@ function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = f
       (logs.length ? logIntents(logs, botIntents) : 0) |
       (reactions ? reactionRoles.RR_INTENTS : 0) |
       (members && botIntents.members ? welcome.WELCOME_INTENTS.GUILD_MEMBERS : 0) |
-      (on.some(([, s]) => s.bundle.levels?.enabled) ? Levels.LEVEL_INTENTS : 0);
+      (on.some(([, s]) => s.bundle.levels?.enabled) ? Levels.LEVEL_INTENTS : 0) |
+      (on.some(([, s]) => s.bundle.translate?.enabled) ? (botIntents.content ? Translate.TRANSLATE_INTENTS : Levels.LEVEL_INTENTS) : 0);
     if (!conn) {
       conn = connect ? connect(onState, onEvent) : new PresenceConnection(token, onState, onEvent);
       startedAt = now();
@@ -589,7 +610,7 @@ function createAlways({ rest, token, publicUrl = '', cards = null, fetchImpl = f
     await flush();
   }
 
-  return { start: () => reload(), reload, status, flush, close, fileData, runs, adopt, levels, tick: () => Promise.all([engines?.announcer.tick(), engines?.giveaways.tick(), engines?.stats.tick(), engines?.social.tick()]) };
+  return { start: () => reload(), reload, status, flush, close, fileData, runs, adopt, levels, deeplKey, tick: () => Promise.all([engines?.announcer.tick(), engines?.giveaways.tick(), engines?.stats.tick(), engines?.social.tick()]) };
 }
 
 module.exports = { createAlways, EVERY };

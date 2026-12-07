@@ -1,5 +1,5 @@
-// Slash commands for moderators, /announce, /giveaway and /reactionroles for staff, and /poll, /rank
-// and /leaderboard for everyone, answered by the mod portal (server/interactions.js). The app registers them on the
+// Slash commands for moderators, /announce, /giveaway and /reactionroles for staff, and /poll, /rank,
+// /leaderboard and /translate (plus Reply in their language on messages) for everyone, answered by the mod portal (server/interactions.js). The app registers them on the
 // owner's bot; the portal handles them with the same permission rules as the app.
 const PERMS = {
   KICK_MEMBERS: 1n << 1n,
@@ -9,6 +9,10 @@ const PERMS = {
   MANAGE_ROLES: 1n << 28n,
   MODERATE_MEMBERS: 1n << 40n,
 };
+const { TARGETS: TRANSLATE_TARGETS } = require('./translate');
+
+const MESSAGE_COMMAND = 3; // a command in a message's right-click menu (Apps)
+const REPLY_TRANSLATED = 'Reply in their language';
 const OPTION = { STRING: 3, INTEGER: 4, BOOLEAN: 5, USER: 6, CHANNEL: 7, ROLE: 8 };
 const MAX_ROLE_PAIRS = 8; // a command has at most 25 options: the message and 8 × (emoji, role, text)
 const CHANNEL = { TEXT: 0, VOICE: 2, ANNOUNCEMENT: 5, STAGE: 13, FORUM: 15 };
@@ -115,6 +119,13 @@ const COMMANDS = [
   ]),
   command('rank', "See your level and XP, or another member's", null, [{ type: OPTION.USER, name: 'member', description: 'Whose level (default: yours)' }]),
   command('leaderboard', "See who has the most XP in this server", null, []),
+  command('translate', 'Send a message translated into another language (type it in any language)', null, [
+    { type: OPTION.STRING, name: 'text', description: 'What to say, in any language', required: true, max_length: 1000 },
+    { type: OPTION.STRING, name: 'language', description: 'The language to send it in', required: true, choices: Object.entries(TRANSLATE_TARGETS).map(([value, name]) => ({ name, value })) },
+    { type: OPTION.STRING, name: 'reply_to', description: 'A message in this channel to reply to (its link or ID)', max_length: 200 },
+  ]),
+  // Right-click a message → Apps: reply to it in the language it was written in.
+  { type: MESSAGE_COMMAND, name: REPLY_TRANSLATED, default_member_permissions: null, contexts: [0], integration_types: [0] },
 ];
 const NAMES = new Set(COMMANDS.map((c) => c.name));
 
@@ -129,4 +140,4 @@ async function removeCommands(rest, appId) {
   for (const c of existing) if (NAMES.has(c.name)) await rest.request('DELETE', `/applications/${appId}/commands/${c.id}`);
 }
 
-module.exports = { COMMANDS, NAMES, DURATIONS, DELETE_WINDOWS, SLOWMODES, MAX_ROLE_PAIRS, labelFor, registerCommands, removeCommands };
+module.exports = { COMMANDS, NAMES, REPLY_TRANSLATED, MESSAGE_COMMAND, DURATIONS, DELETE_WINDOWS, SLOWMODES, MAX_ROLE_PAIRS, labelFor, registerCommands, removeCommands };
