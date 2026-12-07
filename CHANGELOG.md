@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+## 2.0.5 (2026-12-07)
+
 - **Translations show what was typed.** Messages posted with `/translate` and **Reply in their language** now show the original text above the translation (**Original** and **Translated**), so everyone else in the channel can follow along. Press Sync fork on GitHub to update your portal.
 
 ## 2.0.4 (2026-12-07)
