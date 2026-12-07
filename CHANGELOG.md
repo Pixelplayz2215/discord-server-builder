@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+- **Connect Instagram without a business portfolio.** New Meta apps only offer Unified login (which needs a business portfolio) or Facebook login, so the app now also accepts a **Facebook Page token**: link your Instagram account to a Facebook Page, make a token for your Meta app in Graph API Explorer, extend it, and paste it. The app finds your Instagram account through the Page and keeps the Page's own token, which doesn't run out. A token that would run out within the hour, or a Page with no Instagram linked, is explained. **Connect** on Social alerts → Accounts now opens on this way, with the steps, and keeps Unified login tokens and Log in with Instagram (for older Meta apps) as the other tabs.
+
 ## 2.0.2 (2026-12-06)
 
 - **Role mentions fix themselves.** Writing a role like a member, <@ID> instead of <@&ID>, showed as raw text in Discord and as @member in the preview. When you save an announcement, giveaway, welcome message, poll, reaction role message, ticket panel, Level up message or social alert, a <@ID> that belongs to one of the server's roles is now saved as that role, and the announcement preview shows it as the role straight away. Roles in the text still don't ping anyone; only the Ping option does.

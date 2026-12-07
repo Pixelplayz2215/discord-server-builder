@@ -21,6 +21,8 @@ function githubWhen(a) {
 const TWITCH_CONSOLE = 'https://dev.twitch.tv/console/apps';
 const YOUTUBE_API_CONSOLE = 'https://console.cloud.google.com/apis/library/youtube.googleapis.com';
 const META_APPS = 'https://developers.facebook.com/apps';
+const GRAPH_EXPLORER = 'https://developers.facebook.com/tools/explorer/';
+const TOKEN_DEBUGGER = 'https://developers.facebook.com/tools/debug/accesstoken/';
 const INSTAGRAM_PRO_HELP = 'https://help.instagram.com/502981923235522';
 // The watcher's message when YouTube's public feed fails (src/main/social.js); group 1 is the HTTP status.
 const FEED_ERROR = /video feed for this channel isn't answering right now \(([^)]*)\)/;
@@ -272,7 +274,7 @@ const SocialPage = {
   // Meta's dashboard (API setup with Unified login).
   instagramDialog() {
     const ig = SocialPage.data?.instagram || {};
-    let mode = 'login';
+    let mode = 'facebook';
     let waiting = false;
     let primary = null;
     let savedPortal = '';
@@ -312,14 +314,14 @@ const SocialPage = {
     });
     const loginPane = h(
       'div',
-      { class: 'stack' },
-      h('p', null, "For when Meta's Generate token doesn't work for you (for example, your business portfolio is restricted). You log in to Instagram in your browser and the app gets the token itself. No business portfolio needed. About 10 minutes, once."),
+      { class: 'stack', hidden: true },
+      h('p', null, "Only for older Meta apps that still show API setup with Instagram login (new apps only offer Unified and Facebook login: use the Facebook Page token tab instead). You log in to Instagram in your browser and the app gets the token itself."),
       SocialPage.steps(
         ['In Instagram, make the account a professional one: ', h('b', null, 'Settings → Account type and tools → Switch to professional account'), '. Creator and Business are both free.'],
-        ['Open Meta for Developers and your app (or create one with the use case ', h('b', null, 'Manage messaging & content on Instagram'), '). In ', h('b', null, 'Use cases'), ', press ', h('b', null, 'Customize'), ' on the Instagram one and open ', h('b', null, 'API setup with Instagram login'), '.'],
+        ['Open Meta for Developers and press ', h('b', null, 'Create app'), '. Pick the use case ', h('b', null, 'Other'), ' and the app type ', h('b', null, 'Business'), ' (an app made with the Instagram use case only offers Unified login, which needs a business portfolio). You can skip connecting a business. In the new app, find ', h('b', null, 'Instagram'), ' under the products and press ', h('b', null, 'Set up'), ': ', h('b', null, 'API setup with Instagram login'), ' is added by itself.'],
         ['Under ', h('b', null, '3. Set up Instagram business login'), ', open ', h('b', null, 'Business login settings'), '. In ', h('b', null, 'OAuth redirect URIs'), ', add this address exactly, and press ', h('b', null, 'Save'), ':'],
         ['Copy the ', h('b', null, 'Instagram app ID'), ' and the ', h('b', null, 'Instagram app secret'), ' (press ', h('b', null, 'Show'), ') from the top of that page into the boxes below. They are not the Meta app ID and secret on the Basic settings page.'],
-        ['While the Meta app is in development mode, only its testers can log in: in ', h('b', null, 'App roles → Roles'), ', add your Instagram account as an ', h('b', null, 'Instagram Tester'), ', then accept it in Instagram (', h('b', null, 'Settings → Website permissions → Apps and websites → Tester invites'), ').'],
+        ['Add your Instagram account to the app: under ', h('b', null, '2. Generate access tokens'), ', press ', h('b', null, 'Add account'), ' and log in (the account must be public). If Meta asks for a role instead, add it in ', h('b', null, 'App roles → Roles'), ' as an ', h('b', null, 'Instagram Tester'), ' and accept it in Instagram (', h('b', null, 'Settings → Website permissions → Apps and websites → Tester invites'), '). The app stays in development mode; you never need to publish it.'],
         ['Press ', h('b', null, 'Log in with Instagram'), ', log in to the account and press ', h('b', null, 'Allow'), '. Come back here: the account connects by itself, and the app renews its token every week.'],
       ),
       h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, redirectText), h('button', { type: 'button', class: 'btn sm', onclick: () => (portalBase() ? copyText(`${portalBase()}/instagram/callback`, 'Redirect address copied') : toast('Paste your portal address first.', 'error')) }, icon('copy'), 'Copy redirect address')),
@@ -329,12 +331,30 @@ const SocialPage = {
       waitBox,
     );
 
+    // ----- A Facebook Page token (API setup with Facebook login): no business portfolio -----
+    const fbInput = h('input', { class: 'input mono', type: 'password', placeholder: 'Facebook access token (EAA…)', autocomplete: 'off', spellcheck: false });
+    const fbPane = h(
+      'div',
+      { class: 'stack' },
+      h('p', null, "Works without a business portfolio, so it's the way to go if Meta has restricted yours. Your Instagram account is read through the Facebook Page it's linked to. About 10 minutes, once."),
+      SocialPage.steps(
+        ['In Instagram, make the account a professional one: ', h('b', null, 'Settings → Account type and tools → Switch to professional account'), '. Creator and Business are both free.'],
+        ['Link it to a Facebook Page you manage: on Facebook, open the Page, then ', h('b', null, 'Settings → Linked accounts → Instagram → Connect account'), '. No Page yet? Create one for free first.'],
+        ['In Meta for Developers, press ', h('b', null, 'Create app'), ', pick the use case ', h('b', null, 'Other'), ' (at the very bottom of the list) and the type ', h('b', null, 'Business'), '. Skip connecting a business. In the app, find ', h('b', null, 'Instagram'), ' under the products and press ', h('b', null, 'Set up'), '.'],
+        ['Open ', h('b', null, 'Graph API Explorer'), ' and pick your new app under ', h('b', null, 'Meta App'), '. Under ', h('b', null, 'Permissions'), ', add ', h('b', null, 'pages_show_list'), ', ', h('b', null, 'pages_read_engagement'), ' and ', h('b', null, 'instagram_basic'), ', then press ', h('b', null, 'Generate Access Token'), '. When Facebook asks, allow your Page and its Instagram account.'],
+        ['That token only lasts an hour. Copy it into the ', h('b', null, 'Access Token Debugger'), ', press ', h('b', null, 'Debug'), ', then ', h('b', null, 'Extend Access Token'), ' at the bottom, and copy the long token it shows.'],
+        ['Paste the long token below and press ', h('b', null, 'Connect'), ". The app finds your Instagram account through your Page and keeps the Page's own token, which doesn't run out."],
+      ),
+      h('div', { class: 'row wrap' }, h('button', { type: 'button', class: 'btn sm', onclick: () => openExternal(META_APPS) }, icon('external'), 'Meta for Developers'), h('button', { type: 'button', class: 'btn sm', onclick: () => openExternal(GRAPH_EXPLORER) }, icon('external'), 'Graph API Explorer'), h('button', { type: 'button', class: 'btn sm', onclick: () => openExternal(TOKEN_DEBUGGER) }, icon('external'), 'Access Token Debugger')),
+      field('Access token', h('div', { class: 'input-wrap' }, icon('key'), fbInput), "It's checked before it's saved, then kept encrypted on this PC. Every Instagram account linked to your Pages is connected."),
+    );
+
     // ----- Paste a token (API setup with Unified login) -----
     const input = h('input', { class: 'input mono', type: 'password', placeholder: 'Instagram access token', autocomplete: 'off', spellcheck: false });
     const tokenPane = h(
       'div',
       { class: 'stack', hidden: true },
-      h('p', null, 'Instagram only lets apps read professional accounts, through a token you make in Meta for Developers. About 15 minutes.'),
+      h('p', null, 'For Meta apps with a working business portfolio: a token from API setup with Unified login. It never runs out. About 15 minutes.'),
       SocialPage.steps(
           ['In Instagram, make the account a professional one: ', h('b', null, 'Settings → Account type and tools → Switch to professional account'), ". Creator and Business are both free; apps can't read personal accounts."],
           ['Open Meta for Developers and log in with Facebook. Press ', h('b', null, 'Create app'), ', give it any name, and pick the use case ', h('b', null, 'Manage messaging & content on Instagram'), '.'],
@@ -355,11 +375,12 @@ const SocialPage = {
       SocialPage.rerender();
     };
     const connectToken = async () => {
-      if (!input.value.trim()) {
+      const box = mode === 'facebook' ? fbInput : input;
+      if (!box.value.trim()) {
         toast('Paste the token first.', 'error');
         return false;
       }
-      connected(await api('social:addInstagram', input.value.trim()));
+      connected(await api('social:addInstagram', box.value.trim()));
       return undefined;
     };
     const login = async () => {
@@ -390,8 +411,8 @@ const SocialPage = {
     const tabs = h('div', { class: 'seg' });
     const drawTabs = () => {
       tabs.replaceChildren(
-        ...[['login', 'Log in with Instagram', 'logIn'], ['token', 'Paste a token', 'key']].map(([id, label, ic]) =>
-          h('button', { type: 'button', class: `seg-btn ${mode === id ? 'active' : ''}`, disabled: waiting, onclick: () => { mode = id; loginPane.hidden = id !== 'login'; tokenPane.hidden = id !== 'token'; if (primary) primary.lastChild.textContent = id === 'login' ? 'Log in with Instagram' : 'Connect'; drawTabs(); } }, icon(ic), label),
+        ...[['facebook', 'Facebook Page token', 'key'], ['token', 'Unified login token', 'key'], ['login', 'Log in with Instagram', 'logIn']].map(([id, label, ic]) =>
+          h('button', { type: 'button', class: `seg-btn ${mode === id ? 'active' : ''}`, disabled: waiting, onclick: () => { mode = id; loginPane.hidden = id !== 'login'; tokenPane.hidden = id !== 'token'; fbPane.hidden = id !== 'facebook'; if (primary) primary.lastChild.textContent = id === 'login' ? 'Log in with Instagram' : 'Connect'; drawTabs(); } }, icon(ic), label),
         ),
       );
     };
@@ -400,10 +421,10 @@ const SocialPage = {
     const done = openModal({
       title: 'Connect your Instagram account',
       wide: true,
-      body: [tabs, loginPane, tokenPane],
+      body: [tabs, fbPane, tokenPane, loginPane],
       actions: [
         { label: 'Cancel', kind: 'ghost' },
-        { label: 'Log in with Instagram', kind: 'primary', icon: 'logIn', ref: (b) => (primary = b), onClick: () => (mode === 'login' ? login() : connectToken()) },
+        { label: 'Connect', kind: 'primary', icon: 'logIn', ref: (b) => (primary = b), onClick: () => (mode === 'login' ? login() : connectToken()) },
       ],
     });
     // Closing the window while the login waits stops it.

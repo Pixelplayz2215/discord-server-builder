@@ -582,6 +582,44 @@ async function unifiedLoginAccounts(token, fetchImpl) {
   return accounts.map((a) => ({ id: String(a.id), username: a.username, name: a.name || a.username, avatar: a.profile_picture_url || null, api: 'facebook' }));
 }
 
+// A Facebook login token (API setup with Facebook login, the route that needs no business portfolio):
+// a person's token from Graph API Explorer, or one of their Pages' tokens. The Instagram account is
+// the one linked to a Page, and each account keeps its Page's own token: made from a 60-day user
+// token it doesn't run out. A short-lived (1-hour) user token is turned down with how to extend it.
+async function facebookLoginAccounts(token, fetchImpl, now = Date.now()) {
+  const ig = 'instagram_business_account{id,username,name,profile_picture_url}';
+  // How long the token lasts (a token may look itself up). Meta only takes the token being looked up
+  // in the address (input_token); it goes straight to Meta over HTTPS and isn't recorded anywhere here.
+  const info = await instagramApi('debug_token', { input_token: token }, token, fetchImpl, 'facebook').catch(() => null);
+  const kind = info?.data?.type;
+  const expiresAt = Number(info?.data?.expires_at) || 0;
+  const toAccount = (page, pageToken) => {
+    const a = page.instagram_business_account;
+    return { id: String(a.id), username: a.username, name: a.name || a.username, avatar: a.profile_picture_url || null, api: 'facebook', token: pageToken, page: page.name || '' };
+  };
+  // Anything that isn't a clear answer about a Facebook login token: let the next kind of token try.
+  const read = (path, params) =>
+    instagramApi(path, params, token, fetchImpl, 'facebook').catch((err) => {
+      if (err instanceof InstagramTokenProblem && err.final) throw err;
+      throw new InstagramTokenProblem(err.message);
+    });
+  if (kind === 'PAGE') {
+    const page = await read('me', { fields: `id,name,${ig}` });
+    if (!page.instagram_business_account) throw Object.assign(new InstagramTokenProblem(`That token is for the Facebook Page "${page.name || page.id}", which has no Instagram account linked. On Facebook, open the Page's Settings → Linked accounts → Instagram → Connect account, then try again.`), { final: true });
+    return [toAccount(page, token)];
+  }
+  const body = await read('me/accounts', { fields: `id,name,access_token,${ig}`, limit: '100' });
+  const pages = body.data || [];
+  if (!pages.length) throw Object.assign(new InstagramTokenProblem("That's a Facebook login token, but it can't see any of your Facebook Pages. In Graph API Explorer, tick pages_show_list, pages_read_engagement and instagram_basic, generate a new token and allow your Page when Facebook asks."), { hint: true });
+  const linked = pages.filter((p) => p.instagram_business_account?.id && p.access_token);
+  // (Final only for a person's token: a Unified login token can also see Pages, and is tried next.)
+  if (!linked.length) throw Object.assign(new InstagramTokenProblem(`None of your Facebook Pages (${pages.map((p) => p.name).join(', ')}) has an Instagram account linked. On Facebook, open the Page's Settings → Linked accounts → Instagram → Connect account, or tick instagram_basic in Graph API Explorer and generate a new token.`), { final: kind === 'USER', hint: true });
+  if (kind === 'USER' && expiresAt && expiresAt * 1000 - now < 2 * 86400000) {
+    throw Object.assign(new Error("That token runs out within the hour, and the Instagram account would stop working with it. In Meta's Access Token Debugger, paste it, press Debug, then Extend Access Token at the bottom, and paste the long one here."), { final: true });
+  }
+  return linked.map((p) => toAccount(p, p.access_token));
+}
+
 // The account an Instagram login token belongs to.
 async function instagramLoginAccounts(token, fetchImpl) {
   const me = await instagramFields('me', 'user_id,username,name,profile_picture_url', 'user_id,username', {}, token, fetchImpl, 'instagram');
@@ -594,16 +632,21 @@ async function instagramLoginAccounts(token, fetchImpl) {
 async function checkInstagramToken(token, fetchImpl) {
   const value = String(token || '').trim();
   if (!/^[\w.|-]{40,2000}$/.test(value)) throw new Error("That doesn't look like an Instagram token. Copy the whole token from Meta for Developers.");
-  const ways = /^IG/.test(value) ? [instagramLoginAccounts, unifiedLoginAccounts] : [unifiedLoginAccounts, instagramLoginAccounts];
+  // Facebook tokens (EAA…) are a person's or Page's (Facebook login) or a business's (Unified login).
+  const ways = /^IG/.test(value) ? [instagramLoginAccounts, unifiedLoginAccounts, facebookLoginAccounts] : [facebookLoginAccounts, unifiedLoginAccounts, instagramLoginAccounts];
+  let hint = null;
   for (const read of ways) {
     try {
       return await read(value, fetchImpl);
     } catch (err) {
-      // Turned down as a token: try the other way. Anything else is an answer about this token.
-      if (!(err instanceof InstagramTokenProblem) || err.final) throw err;
+      // Turned down as this kind of token (or the field doesn't exist on it): try the next way.
+      // Anything else is an answer about this token.
+      if (!(err instanceof InstagramTokenProblem || err.missingField) || err.final) throw err;
+      if (err.hint) hint ||= err;
     }
   }
-  throw new Error("Meta didn't accept that token. Generate a new one (Use cases → Customize → API setup with Unified login → Generate token) and copy all of it; Meta shows it only once.");
+  if (hint) throw new Error(hint.message);
+  throw new Error("Meta didn't accept that token. Make a new one (the steps are above) and copy all of it.");
 }
 
 // An account's latest posts: photos, carousels, videos and reels (stories aren't included).
