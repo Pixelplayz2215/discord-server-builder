@@ -98,6 +98,10 @@ const TRANSCRIPT_CSP = "default-src 'none'; img-src data: https://cdn.discordapp
 function createPortal({ config, rest, auth, guard, interactions, always = null, sysbot = null, bots = [], fetchImpl = fetch, caseLog = createCases(rest, { botId: once(async () => (await rest.request('GET', '/users/@me')).id) }) }) {
   const limitUser = createLimiter(120, 60000);
   const limitIp = createLimiter(30, 60000);
+  // Log in with Instagram: codes Instagram sent here, waiting for the app to collect them by state.
+  const instagramCodes = new Map(); // state -> { code, error, at }
+  const INSTAGRAM_CODE_MS = 10 * 60 * 1000;
+  const fresh = (entry) => entry && Date.now() - entry.at < INSTAGRAM_CODE_MS;
   let botUser = null;
   const allBots = [{ token: config.botToken, rest, interactions, always }, ...bots];
 
@@ -282,7 +286,7 @@ function createPortal({ config, rest, auth, guard, interactions, always = null, 
     }
 
     // always: the app checks this before turning 24/7 on, to know the portal is new enough.
-    if (req.method === 'GET' && url.pathname === '/health') return sendJson(res, 200, { ok: true, always: always ? Always.VERSION : 0, bots: allBots.length });
+    if (req.method === 'GET' && url.pathname === '/health') return sendJson(res, 200, { ok: true, always: always ? Always.VERSION : 0, bots: allBots.length, instagramLogin: 1 });
 
     // 24/7: the app asks how it's going, or to read the settings again after saving them. Only
     // requests signed with one of this portal's bot tokens are answered, by that bot's 24/7.
@@ -344,6 +348,38 @@ function createPortal({ config, rest, auth, guard, interactions, always = null, 
         return sendPage(res, 200, `Signed in as ${user.global_name || user.username}`, 'You can close this tab and go back to Discord Server Builder.');
       } catch (err) {
         return sendPage(res, err.status || 500, 'Sign-in failed', err.message);
+      }
+    }
+
+    // Log in with Instagram (Social alerts in the app): Instagram sends the owner here with a code,
+    // which waits until the app collects it with the same state. The code is no use without the app's
+    // Instagram secret, which never comes here.
+    if (req.method === 'GET' && url.pathname === '/instagram/callback') {
+      const state = url.searchParams.get('state') || '';
+      if (!/^[\w-]{20,100}$/.test(state)) return sendPage(res, 400, 'Instagram login failed', 'This link is missing its sign-in details. Start again from the app.');
+      for (const [key, entry] of instagramCodes) if (!fresh(entry)) instagramCodes.delete(key);
+      if (instagramCodes.size > 500) return sendPage(res, 429, 'Instagram login failed', 'Too many logins are waiting. Try again in a few minutes.');
+      const error = url.searchParams.get('error');
+      if (error) {
+        instagramCodes.set(state, { error: url.searchParams.get('error_reason') === 'user_denied' ? 'The login was cancelled in Instagram.' : `Instagram said: ${url.searchParams.get('error_description') || error}`, at: Date.now() });
+        return sendPage(res, 200, 'Instagram login cancelled', 'You can close this tab and try again from the app.');
+      }
+      const code = (url.searchParams.get('code') || '').replace(/#_?$/, '');
+      if (!/^[\w.-]{20,1000}$/.test(code)) return sendPage(res, 400, 'Instagram login failed', "Instagram didn't send a login code. Try again from the app.");
+      instagramCodes.set(state, { code, at: Date.now() });
+      return sendPage(res, 200, 'Instagram is connected', 'You can close this tab and go back to Discord Server Builder: it finishes connecting your account by itself.');
+    }
+
+    if (req.method === 'POST' && url.pathname === '/instagram/poll') {
+      try {
+        limitIp(`igpoll:${ip}`);
+        const { state } = await readJson(req);
+        const entry = instagramCodes.get(String(state || ''));
+        if (!fresh(entry)) return sendJson(res, 200, { waiting: true });
+        instagramCodes.delete(String(state));
+        return sendJson(res, 200, entry.error ? { error: entry.error } : { code: entry.code });
+      } catch (err) {
+        return sendJson(res, err.status || 500, { error: err.message });
       }
     }
 

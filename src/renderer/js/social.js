@@ -267,14 +267,75 @@ const SocialPage = {
   },
 
   // Connecting Instagram accounts: a token made for them in Meta for Developers, pasted here.
+  // Two ways in: Log in with Instagram (the app gets the token itself, through the mod portal; works
+  // when Meta won't generate a token, e.g. a restricted business portfolio), or a token pasted from
+  // Meta's dashboard (API setup with Unified login).
   instagramDialog() {
+    const ig = SocialPage.data?.instagram || {};
+    let mode = 'login';
+    let waiting = false;
+    let primary = null;
+    let savedPortal = '';
+    try {
+      savedPortal = localStorage.getItem('ownerPortalUrl') || '';
+    } catch {
+      // storage unavailable
+    }
+    savedPortal ||= App.bots.find((b) => b.type !== 'mod' && b.always?.portalUrl)?.always.portalUrl || '';
+
+    // ----- Log in with Instagram -----
+    const appIdInput = h('input', { class: 'input mono', placeholder: 'Instagram app ID (digits)', value: ig.app?.appId || '', autocomplete: 'off', spellcheck: false, inputmode: 'numeric' });
+    const secretInput = h('input', { class: 'input mono', type: 'password', placeholder: ig.app?.appId ? 'Saved (leave empty to keep it)' : 'Instagram app secret', autocomplete: 'off', spellcheck: false });
+    const portalInput = h('input', { class: 'input mono', placeholder: 'https://your-mod-portal.onrender.com', value: savedPortal, autocomplete: 'off', spellcheck: false });
+    const redirectText = h('code', { class: 'mono so-redirect' });
+    const portalBase = () => portalInput.value.trim().replace(/\/+$/, '').replace(/\/instagram\/callback$/, '');
+    const drawRedirect = () => {
+      redirectText.textContent = portalBase() ? `${portalBase()}/instagram/callback` : 'Paste your portal address below first';
+    };
+    portalInput.addEventListener('input', drawRedirect);
+    drawRedirect();
+    const pasteInput = h('input', { class: 'input mono', placeholder: 'https://…/instagram/callback?code=…', autocomplete: 'off', spellcheck: false });
+    const pasteBtn = h('button', { type: 'button', class: 'btn sm' }, icon('check'), 'Use this address');
+    pasteBtn.addEventListener('click', withBusy(pasteBtn, async () => {
+      await api('social:instagramLoginPaste', pasteInput.value);
+      waitNote.textContent = 'Got it. Finishing the connection…';
+    }));
+    const waitNote = h('span', null, 'Approve the login in your browser. This window finishes by itself.');
+    const waitBox = h(
+      'div',
+      { class: 'ticket-section', hidden: true },
+      h('div', { class: 'row' }, h('div', { class: 'progress indeterminate grow' }, h('div')), h('span', { class: 'subtle' }, waitNote)),
+      field('Browser stuck on an error page?', h('div', { class: 'row' }, h('div', { class: 'grow' }, pasteInput), pasteBtn), "If your portal hasn't been updated yet (Sync fork), the page after the login shows an error. That's fine: copy the whole address from the browser's address bar and paste it here."),
+    );
+    const offPaste = onEvent('social:instagramLogin', ({ paste }) => {
+      if (paste && waiting) waitNote.textContent = "Your portal can't pass the login on yet (press Sync fork on GitHub). Copy the address your browser lands on and paste it below.";
+    });
+    const loginPane = h(
+      'div',
+      { class: 'stack' },
+      h('p', null, "For when Meta's Generate token doesn't work for you (for example, your business portfolio is restricted). You log in to Instagram in your browser and the app gets the token itself. No business portfolio needed. About 10 minutes, once."),
+      SocialPage.steps(
+        ['In Instagram, make the account a professional one: ', h('b', null, 'Settings → Account type and tools → Switch to professional account'), '. Creator and Business are both free.'],
+        ['Open Meta for Developers and your app (or create one with the use case ', h('b', null, 'Manage messaging & content on Instagram'), '). In ', h('b', null, 'Use cases'), ', press ', h('b', null, 'Customize'), ' on the Instagram one and open ', h('b', null, 'API setup with Instagram login'), '.'],
+        ['Under ', h('b', null, '3. Set up Instagram business login'), ', open ', h('b', null, 'Business login settings'), '. In ', h('b', null, 'OAuth redirect URIs'), ', add this address exactly, and press ', h('b', null, 'Save'), ':'],
+        ['Copy the ', h('b', null, 'Instagram app ID'), ' and the ', h('b', null, 'Instagram app secret'), ' (press ', h('b', null, 'Show'), ') from the top of that page into the boxes below. They are not the Meta app ID and secret on the Basic settings page.'],
+        ['While the Meta app is in development mode, only its testers can log in: in ', h('b', null, 'App roles → Roles'), ', add your Instagram account as an ', h('b', null, 'Instagram Tester'), ', then accept it in Instagram (', h('b', null, 'Settings → Website permissions → Apps and websites → Tester invites'), ').'],
+        ['Press ', h('b', null, 'Log in with Instagram'), ', log in to the account and press ', h('b', null, 'Allow'), '. Come back here: the account connects by itself, and the app renews its token every week.'],
+      ),
+      h('div', { class: 'row wrap' }, h('div', { class: 'grow' }, redirectText), h('button', { type: 'button', class: 'btn sm', onclick: () => (portalBase() ? copyText(`${portalBase()}/instagram/callback`, 'Redirect address copied') : toast('Paste your portal address first.', 'error')) }, icon('copy'), 'Copy redirect address')),
+      h('div', { class: 'row wrap' }, h('button', { type: 'button', class: 'btn sm', onclick: () => openExternal(META_APPS) }, icon('external'), 'Open Meta for Developers'), h('button', { type: 'button', class: 'btn sm ghost', onclick: () => openExternal(INSTAGRAM_PRO_HELP) }, icon('external'), 'How to switch to professional')),
+      h('div', { class: 'grid cols-2' }, field('Instagram app ID', appIdInput), field('Instagram app secret', h('div', { class: 'input-wrap' }, icon('key'), secretInput), ig.app?.appId ? 'Saved encrypted on this PC. Paste a new one only if you reset it.' : 'Kept encrypted on this PC; it never leaves it.')),
+      field('Your mod portal', portalInput, 'Instagram sends you back to your portal after the login, and the app picks the login up from there. The portal needs the latest code (Sync fork on GitHub) for that; without it, you paste the address yourself.'),
+      waitBox,
+    );
+
+    // ----- Paste a token (API setup with Unified login) -----
     const input = h('input', { class: 'input mono', type: 'password', placeholder: 'Instagram access token', autocomplete: 'off', spellcheck: false });
-    return openModal({
-      title: 'Connect your Instagram account',
-      wide: true,
-      body: [
-        h('p', null, 'Free, about 15 minutes. Instagram only lets apps read professional accounts, through a token you make in Meta for Developers.'),
-        SocialPage.steps(
+    const tokenPane = h(
+      'div',
+      { class: 'stack', hidden: true },
+      h('p', null, 'Instagram only lets apps read professional accounts, through a token you make in Meta for Developers. About 15 minutes.'),
+      SocialPage.steps(
           ['In Instagram, make the account a professional one: ', h('b', null, 'Settings → Account type and tools → Switch to professional account'), ". Creator and Business are both free; apps can't read personal accounts."],
           ['Open Meta for Developers and log in with Facebook. Press ', h('b', null, 'Create app'), ', give it any name, and pick the use case ', h('b', null, 'Manage messaging & content on Instagram'), '.'],
           ['In your new app, open ', h('b', null, 'Use cases'), ', press ', h('b', null, 'Customize'), ' on the Instagram one, and pick ', h('b', null, 'API setup with Unified login'), ' (not "with Facebook login").'],
@@ -282,31 +343,78 @@ const SocialPage = {
           ['Under ', h('b', null, '1. Configure your app'), ', press ', h('b', null, 'Create new configuration'), ' and save it. The suggested settings work (the app only needs ', h('b', null, 'instagram_basic'), '). Leave the Redirect URL empty.'],
           ['Under ', h('b', null, '2. Generate access tokens'), ', press ', h('b', null, 'Add account'), ' and log in to Instagram, then press ', h('b', null, 'Generate token'), " and paste it below. Meta shows it only once, and it starts with EAA like a Facebook token; that's right. Keep it private, like a password."],
           ['If Meta says the account needs a role on the app: in ', h('b', null, 'App roles → Roles'), ', add it as an ', h('b', null, 'Instagram Tester'), ', accept the invite in Instagram (', h('b', null, 'Settings → Website permissions → Apps and websites → Tester invites'), '), then do step 6 again.'],
+      ),
+      h('div', { class: 'row wrap' }, h('button', { type: 'button', class: 'btn sm', onclick: () => openExternal(META_APPS) }, icon('external'), 'Open Meta for Developers'), h('button', { type: 'button', class: 'btn sm ghost', onclick: () => openExternal(INSTAGRAM_PRO_HELP) }, icon('external'), 'How to switch to professional')),
+      field('Access token', h('div', { class: 'input-wrap' }, icon('key'), input), "The token is checked before it's saved, then kept encrypted on this PC. A Unified login token doesn't run out, so you paste it once. Every Instagram account it was made for is connected."),
+    );
+
+    const connected = (data) => {
+      SocialPage.data = data;
+      const names = data.added.map((a) => `@${a.username}`).join(', ');
+      toast(`Connected ${names}. You can add Instagram alerts for ${data.added.length === 1 ? 'it' : 'them'} now.`);
+      SocialPage.rerender();
+    };
+    const connectToken = async () => {
+      if (!input.value.trim()) {
+        toast('Paste the token first.', 'error');
+        return false;
+      }
+      connected(await api('social:addInstagram', input.value.trim()));
+      return undefined;
+    };
+    const login = async () => {
+      if (!portalBase()) {
+        toast('Paste your mod portal address first.', 'error');
+        return false;
+      }
+      try {
+        localStorage.setItem('ownerPortalUrl', portalBase());
+      } catch {
+        // not remembered this time
+      }
+      waiting = true;
+      waitBox.hidden = false;
+      waitNote.textContent = 'Approve the login in your browser. This window finishes by itself.';
+      try {
+        connected(await api('social:instagramLogin', { appId: appIdInput.value, secret: secretInput.value, portalUrl: portalBase() }));
+        return undefined;
+      } catch (err) {
+        if (/cancelled/i.test(err.message) && !waiting) return false;
+        throw err;
+      } finally {
+        waiting = false;
+        waitBox.hidden = true;
+      }
+    };
+
+    const tabs = h('div', { class: 'seg' });
+    const drawTabs = () => {
+      tabs.replaceChildren(
+        ...[['login', 'Log in with Instagram', 'logIn'], ['token', 'Paste a token', 'key']].map(([id, label, ic]) =>
+          h('button', { type: 'button', class: `seg-btn ${mode === id ? 'active' : ''}`, disabled: waiting, onclick: () => { mode = id; loginPane.hidden = id !== 'login'; tokenPane.hidden = id !== 'token'; if (primary) primary.lastChild.textContent = id === 'login' ? 'Log in with Instagram' : 'Connect'; drawTabs(); } }, icon(ic), label),
         ),
-        h('div', { class: 'row wrap' }, h('button', { class: 'btn sm', onclick: () => openExternal(META_APPS) }, icon('external'), 'Open Meta for Developers'), h('button', { class: 'btn sm ghost', onclick: () => openExternal(INSTAGRAM_PRO_HELP) }, icon('external'), 'How to switch to professional')),
-        field('Access token', h('div', { class: 'input-wrap' }, icon('key'), input), "The token is checked before it's saved, then kept encrypted on this PC. A Unified login token doesn't run out, so you paste it once. Every Instagram account it was made for is connected."),
-      ],
+      );
+    };
+    drawTabs();
+
+    const done = openModal({
+      title: 'Connect your Instagram account',
+      wide: true,
+      body: [tabs, loginPane, tokenPane],
       actions: [
         { label: 'Cancel', kind: 'ghost' },
-        {
-          label: 'Connect',
-          kind: 'primary',
-          icon: 'logIn',
-          onClick: async () => {
-            if (!input.value.trim()) {
-              toast('Paste the token first.', 'error');
-              return false;
-            }
-            const data = await api('social:addInstagram', input.value.trim());
-            SocialPage.data = data;
-            const names = data.added.map((a) => `@${a.username}`).join(', ');
-            toast(`Connected ${names}. You can add Instagram alerts for ${data.added.length === 1 ? 'it' : 'them'} now.`);
-            SocialPage.rerender();
-            return undefined;
-          },
-        },
+        { label: 'Log in with Instagram', kind: 'primary', icon: 'logIn', ref: (b) => (primary = b), onClick: () => (mode === 'login' ? login() : connectToken()) },
       ],
     });
+    // Closing the window while the login waits stops it.
+    done.then(() => {
+      if (typeof offPaste === 'function') offPaste();
+      if (waiting) {
+        waiting = false;
+        api('social:instagramLoginCancel').catch(() => {});
+      }
+    });
+    return done;
   },
 
   showInstagramBox() {

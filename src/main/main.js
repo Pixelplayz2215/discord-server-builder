@@ -242,6 +242,9 @@ const socialWatcher = social.createSocialWatcher({
   youtubeKey: () => store.getYouTubeKey(),
 });
 
+// The Log in with Instagram waiting for its code, if any (see 'social:instagramLogin').
+let instagramLogin = { cancelled: true, pasted: null };
+
 function socialStatus() {
   const data = store.getSocial();
   const key = store.getYouTubeKey();
@@ -253,7 +256,7 @@ function socialStatus() {
     // Only the end of the key is shown.
     youtube: { hasKey: !!key, keyHint: key ? key.slice(-4) : '' },
     // When each token runs out and was last renewed; never the token itself.
-    instagram: { accounts: data.instagram.map((a) => ({ ...a, connected: !!igTokens[a.id], api: igTokens[a.id]?.api || 'instagram', expiresAt: igTokens[a.id]?.expiresAt || 0, renewedAt: igTokens[a.id]?.renewedAt || 0 })) },
+    instagram: { accounts: data.instagram.map((a) => ({ ...a, connected: !!igTokens[a.id], api: igTokens[a.id]?.api || 'instagram', expiresAt: igTokens[a.id]?.expiresAt || 0, renewedAt: igTokens[a.id]?.renewedAt || 0 })), app: { appId: store.getInstagramApp()?.appId || '' } },
   };
 }
 
@@ -2473,6 +2476,78 @@ const handlers = {
     for (const a of accounts) store.setInstagramToken(a.id, social.newInstagramToken(value, Date.now(), a.api));
     setTimeout(() => socialWatcher.tick().catch(() => {}), 500);
     return { ...socialStatus(), added: accounts };
+  },
+
+  // Log in with Instagram, for Meta apps that can't generate a token in the dashboard: opens
+  // Instagram's login in the browser, waits for the code (collected from the mod portal's
+  // /instagram/callback, or pasted by the owner from the address bar), swaps it for a 60-day token
+  // and connects the account like a pasted token. The app ID and secret are saved, encrypted, so
+  // logging in again only needs the button; the secret is never sent to the renderer or the portal.
+  'social:instagramLogin': async ({ appId, secret, portalUrl } = {}) => {
+    const saved = store.getInstagramApp();
+    const id = String(appId || '').trim();
+    const ig = social.normalizeInstagramApp({ appId: id, secret: String(secret || '').trim() || (saved?.appId === id ? saved.secret : '') });
+    store.setInstagramApp(ig);
+    let base;
+    try {
+      base = portal.normalizePortalUrl(portalUrl);
+    } catch {
+      throw new Error('Log in with Instagram goes through your mod portal. Paste its address (https://…onrender.com) first.');
+    }
+    const redirectUri = `${base}/instagram/callback`;
+    instagramLogin.cancelled = true; // a login already waiting is replaced
+    const job = { cancelled: false, pasted: null };
+    instagramLogin = job;
+    const state = crypto.randomBytes(24).toString('base64url');
+    await shell.openExternal(social.instagramLoginUrl({ appId: ig.appId, redirectUri, state }));
+    const deadline = Date.now() + 10 * 60 * 1000;
+    let askPortal = true;
+    let code = null;
+    try {
+      while (!code) {
+        if (job.cancelled) throw Object.assign(new Error('Instagram login cancelled.'), { cancelled: true });
+        if (job.pasted) {
+          code = job.pasted;
+          break;
+        }
+        if (Date.now() > deadline) throw new Error('The Instagram login timed out. Press Log in with Instagram to try again.');
+        await new Promise((r) => setTimeout(r, 2000));
+        if (!askPortal || job.cancelled || job.pasted) continue;
+        try {
+          const answer = await portal.call(base, '/instagram/poll', { method: 'POST', body: { state } });
+          if (answer.error) throw Object.assign(new Error(answer.error), { fromInstagram: true });
+          if (answer.code) code = answer.code;
+        } catch (err) {
+          if (err.fromInstagram) throw err;
+          // A portal from before Log in with Instagram: the owner pastes the address instead.
+          if (err.status === 404) {
+            askPortal = false;
+            send('social:instagramLogin', { paste: true });
+          }
+          // Otherwise (asleep, a blip): keep asking.
+        }
+      }
+      const { token } = await social.exchangeInstagramCode({ appId: ig.appId, secret: ig.secret, redirectUri, code }, fetch);
+      return await handlers['social:addInstagram'](token);
+    } finally {
+      if (instagramLogin === job) instagramLogin = { cancelled: true, pasted: null };
+    }
+  },
+
+  // The address the browser ended up on after the Instagram login, pasted by the owner.
+  'social:instagramLoginPaste': (input) => {
+    if (instagramLogin.cancelled) throw new Error('Press Log in with Instagram first.');
+    instagramLogin.pasted = social.instagramCodeFrom(input);
+  },
+
+  'social:instagramLoginCancel': () => {
+    instagramLogin.cancelled = true;
+  },
+
+  // Forgets the saved Instagram app ID and secret.
+  'social:forgetInstagramApp': () => {
+    store.setInstagramApp(null);
+    return socialStatus();
   },
 
   'social:removeInstagram': (id) => {

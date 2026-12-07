@@ -6,6 +6,9 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+- **Log in with Instagram.** If Meta won't generate an Instagram token for you (for example, because your business portfolio is restricted), connect your account with **Log in with Instagram** on Social alerts → Accounts instead. It needs no business portfolio: paste your Meta app's Instagram app ID and secret once, add the redirect address the app shows in Meta, and log in to Instagram in your browser. The app gets the token itself and renews it every week. The steps in the app were rewritten for both ways of connecting. Instagram sends you back through your mod portal, so press Sync fork on GitHub first; with an older portal, paste the address your browser ends up on instead.
+- **Server icons show everywhere again.** The server switcher at the top of the sidebar, the dashboard header, the page breadcrumb and Ctrl+K showed a broken image instead of the server's icon, because they asked Discord for icon sizes it doesn't serve. Every icon now asks for a size Discord has, and if an icon still can't load, the server's initials show instead.
+
 ## 2.0.0 (2026-12-06)
 
 - **Version 2.0: a new look and a new way around the app.** Every screen was redesigned. The look is calmer, with flat panels, Inter text and Space Grotesk for headings and big numbers, and each Community feature has its own colour. Your settings carry over: if you were on the v1 defaults you move to the new **Studio** theme (Pixelplayz is still there in Settings), and the size, text size and anything else you changed stay as they are.

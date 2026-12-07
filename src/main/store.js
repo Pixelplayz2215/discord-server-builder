@@ -139,11 +139,29 @@ const store = {
   // Social alerts, the Twitch account, the YouTube API key and the connected Instagram accounts. The
   // Twitch and Instagram tokens and the API key are encrypted like bot tokens and never leave the main process.
   getSocial() {
-    const { twitchTokens, youtubeKey, instagramTokens, ...social } = readJson('social.json', {});
+    const { twitchTokens, youtubeKey, instagramTokens, instagramApp, ...social } = readJson('social.json', {});
     return { clientId: '', account: null, alerts: [], instagram: [], ...social };
   },
 
   // The tokens of connected Instagram accounts, by account ID: { token, renewedAt, expiresAt, triedAt }.
+  // The owner's Instagram app ({ appId, secret }) for Log in with Instagram, encrypted like the tokens.
+  getInstagramApp() {
+    const record = readJson('social.json', {}).instagramApp;
+    if (!record) return null;
+    try {
+      return JSON.parse(decrypt(record));
+    } catch {
+      return null;
+    }
+  },
+
+  setInstagramApp(value) {
+    const all = readJson('social.json', {});
+    if (value) all.instagramApp = encrypt(JSON.stringify(value));
+    else delete all.instagramApp;
+    writeJson('social.json', all);
+  },
+
   getInstagramTokens() {
     const record = readJson('social.json', {}).instagramTokens;
     if (!record) return {};

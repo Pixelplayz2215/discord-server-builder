@@ -9,7 +9,7 @@ const INVOKE = new Set([
   'servers:config', 'raid:saveLockdown', 'raid:ban',
   'backups:list', 'backups:create', 'backups:delete', 'backups:setAuto', 'backups:plan', 'backups:restore', 'backups:export', 'backups:import',
   'logs:get', 'logs:set', 'logs:createChannel', 'logs:test',
-  'social:get', 'social:setClientId', 'social:setYouTubeKey', 'social:twitchLoginStart', 'social:twitchLoginWait', 'social:twitchLoginCancel', 'social:twitchLogout', 'social:addInstagram', 'social:removeInstagram',
+  'social:get', 'social:setClientId', 'social:setYouTubeKey', 'social:twitchLoginStart', 'social:twitchLoginWait', 'social:twitchLoginCancel', 'social:twitchLogout', 'social:addInstagram', 'social:removeInstagram', 'social:instagramLogin', 'social:instagramLoginPaste', 'social:instagramLoginCancel', 'social:forgetInstagramApp',
   'social:resolve', 'social:saveAlert', 'social:setEnabled', 'social:removeAlert', 'social:test',
   'rr:list', 'rr:save', 'rr:delete', 'rr:sync',
   'polls:list', 'polls:save', 'polls:end', 'polls:delete', 'polls:emojiColor',
@@ -27,7 +27,7 @@ const INVOKE = new Set([
   'update:check', 'update:install',
   'open:external', 'app:info',
 ]);
-const EVENTS = new Set(['presence:state', 'builder:event', 'update:progress', 'update:available', 'update:open', 'stats:changed', 'autoroles:progress', 'levels:progress', 'levels:changed', 'levels:scan', 'verifylock:progress', 'announce:changed', 'giveaways:changed', 'rr:changed', 'cases:error', 'cases:announceError', 'cases:untold', 'raid:progress', 'backup:event', 'backups:changed', 'social:changed', 'polls:changed', 'always:changed']);
+const EVENTS = new Set(['presence:state', 'builder:event', 'update:progress', 'update:available', 'update:open', 'stats:changed', 'autoroles:progress', 'levels:progress', 'levels:changed', 'levels:scan', 'verifylock:progress', 'announce:changed', 'giveaways:changed', 'rr:changed', 'cases:error', 'cases:announceError', 'cases:untold', 'raid:progress', 'backup:event', 'backups:changed', 'social:changed', 'social:instagramLogin', 'polls:changed', 'always:changed']);
 
 contextBridge.exposeInMainWorld('bridge', {
   // Read synchronously so theme.js can style the page before its first paint.

@@ -270,13 +270,32 @@ function memberAvatar(guildId, member, size = 128) {
   if (member.avatar) return `${CDN}/guilds/${guildId}/users/${member.user.id}/avatars/${member.avatar}.png?size=${size}`;
   return userAvatar(member.user, size);
 }
+/**
+ * A size Discord's CDN will serve: a power of two from 16 to 4096, at least `px`. Anything else (36, 72, 88…) is
+ * answered with 400 Bad Request, which showed as a broken image.
+ */
+function cdnSize(px) {
+  let size = 16;
+  while (size < px && size < 4096) size *= 2;
+  return size;
+}
 function guildIcon(guild, size = 64) {
   const el = h('div', {
     class: 'guild-icon',
     style: { width: `${size}px`, height: `${size}px`, fontSize: `${Math.round(size * 0.34)}px`, borderRadius: `calc(${Math.round(size * 0.3)}px * var(--round))` },
   });
-  if (guild.icon) el.append(h('img', { src: `${CDN}/icons/${guild.id}/${guild.icon}.png?size=${size * 2}`, alt: '' }));
-  else el.textContent = acronym(guild.name);
+  const initials = () => {
+    el.replaceChildren();
+    el.textContent = acronym(guild.name);
+  };
+  if (guild.icon) {
+    // Twice the drawn size for sharp high-DPI screens; if it still can't load, show the initials instead.
+    const img = h('img', { src: `${CDN}/icons/${guild.id}/${guild.icon}.png?size=${cdnSize(size * 2)}`, alt: '' });
+    img.addEventListener('error', initials, { once: true });
+    el.append(img);
+  } else {
+    initials();
+  }
   return el;
 }
 const acronym = (name) =>

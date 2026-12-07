@@ -626,6 +626,81 @@ async function fetchInstagramPosts(token, fetchImpl, { api = 'instagram', accoun
     });
 }
 
+/* ---------- Log in with Instagram (Business Login for Instagram) ---------- */
+// For accounts whose Meta app can't generate a token in the dashboard (a restricted business
+// portfolio, say): the owner logs in to Instagram in the browser, Instagram sends them back to a
+// redirect address (their mod portal's /instagram/callback) with a code, and the app swaps the code
+// for a 60-day Instagram login token with the app's Instagram app ID and secret. The token is then
+// connected like a pasted one and renewed every week.
+const INSTAGRAM_AUTHORIZE = 'https://www.instagram.com/oauth/authorize';
+const INSTAGRAM_CODE_EXCHANGE = 'https://api.instagram.com/oauth/access_token';
+
+// The Instagram login page to open in the browser.
+function instagramLoginUrl({ appId, redirectUri, state }) {
+  return `${INSTAGRAM_AUTHORIZE}?${new URLSearchParams({ enable_fb_login: '0', force_authentication: '1', client_id: appId, redirect_uri: redirectUri, response_type: 'code', scope: 'instagram_business_basic', state })}`;
+}
+
+// Checks what the owner typed for their Instagram app: an ID (digits) and a secret (32 hex characters).
+function normalizeInstagramApp({ appId, secret } = {}) {
+  const id = String(appId || '').trim();
+  const sec = String(secret || '').trim();
+  if (!/^\d{6,25}$/.test(id)) throw new Error('Paste the Instagram app ID: only digits, from Instagram → API setup with Instagram login → Business login settings.');
+  if (!/^[0-9a-f]{32}$/i.test(sec)) throw new Error('Paste the Instagram app secret: 32 letters and numbers, shown after you press Show next to it.');
+  return { appId: id, secret: sec.toLowerCase() };
+}
+
+// The code in what Instagram's redirect gave: the whole address from the browser
+// (…/instagram/callback?code=…#_) or just the code. Says why when Instagram sent an error instead.
+function instagramCodeFrom(input) {
+  const text = String(input || '').trim();
+  let code = text;
+  if (/^https?:\/\//i.test(text)) {
+    let url;
+    try {
+      url = new URL(text);
+    } catch {
+      throw new Error("That address isn't complete. Copy the whole address from the browser's address bar.");
+    }
+    if (url.searchParams.get('error')) throw new Error(url.searchParams.get('error_reason') === 'user_denied' ? 'The login was cancelled in Instagram.' : `Instagram said: ${url.searchParams.get('error_description') || url.searchParams.get('error')}`);
+    code = url.searchParams.get('code') || '';
+  }
+  code = code.replace(/#_?$/, '');
+  if (!/^[\w.-]{20,1000}$/.test(code)) throw new Error("That isn't the address Instagram sent you to. After you approve, copy the whole address from the browser (it has ?code= in it).");
+  return code;
+}
+
+// Meta's errors for this flow, in plain words.
+function instagramLoginError(status, body = {}, redirectUri = '') {
+  const message = String(body.error_message || body.error?.message || body.error_description || '');
+  if (/platform app|client_id|app id/i.test(message)) return new Error(`Instagram doesn't know that app ID. Use the Instagram app ID (not the Meta app ID) from Instagram → API setup with Instagram login → Business login settings. (${message})`);
+  if (/redirect_uri|redirect uri/i.test(message)) return new Error(`Instagram wants the redirect address added to the app first. In Business login settings, add this under OAuth redirect URIs, save, and try again: ${redirectUri}`);
+  if (/client secret|client_secret/i.test(message)) return new Error("The Instagram app secret isn't right. Copy it again from Business login settings (press Show first).");
+  if (/authorization code|code has been used|expired/i.test(message)) return new Error('That login has already been used or ran out. Press Log in with Instagram again.');
+  return new Error(`Instagram didn't give a token: ${message || `HTTP ${status}`}`);
+}
+
+// Swaps the code for a long-lived (60-day) Instagram login token: first a 1-hour token, then the
+// long one. Returns { token, expiresAt }.
+async function exchangeInstagramCode({ appId, secret, redirectUri, code }, fetchImpl, now = Date.now()) {
+  let res;
+  try {
+    res = await fetchImpl(INSTAGRAM_CODE_EXCHANGE, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Accept: 'application/json' },
+      body: new URLSearchParams({ client_id: appId, client_secret: secret, grant_type: 'authorization_code', redirect_uri: redirectUri, code }).toString(),
+    });
+  } catch (err) {
+    throw new Error(`Couldn't reach Instagram (${err.cause?.code || err.message}).`);
+  }
+  const first = await res.json().catch(() => ({}));
+  const short = first.access_token || first.data?.[0]?.access_token;
+  if (!res.ok || !short) throw instagramLoginError(res.status, first, redirectUri);
+  const longRes = await fetchImpl(`${INSTAGRAM_API}/access_token?${new URLSearchParams({ grant_type: 'ig_exchange_token', client_secret: secret, access_token: short })}`, { headers: { Accept: 'application/json' } });
+  const long = await longRes.json().catch(() => ({}));
+  if (!longRes.ok || !long.access_token) throw instagramLoginError(longRes.status, long, redirectUri);
+  return { token: long.access_token, expiresAt: now + (Number(long.expires_in) || INSTAGRAM_TOKEN_MS / 1000) * 1000 };
+}
+
 // An Instagram login token renewed for another 60 days. Needs no app secret.
 async function renewInstagramToken(token, fetchImpl, now = Date.now()) {
   const res = await fetchImpl(`${INSTAGRAM_API}/refresh_access_token?${new URLSearchParams({ grant_type: 'ig_refresh_token', access_token: token })}`, { headers: { Accept: 'application/json' } });
@@ -868,6 +943,10 @@ module.exports = {
   resolveTikTokAccount,
   tiktokMessage,
   checkInstagramToken,
+  instagramLoginUrl,
+  normalizeInstagramApp,
+  instagramCodeFrom,
+  exchangeInstagramCode,
   fetchInstagramPosts,
   renewInstagramToken,
   newInstagramToken,
