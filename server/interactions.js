@@ -470,7 +470,7 @@ function createInteractions({ rest, guard, tickets = null, verify = null, always
       botCanPost(ctx, 'a translation');
       if (replyTo && !(ctx.appPermissions & CAN.READ_HISTORY)) throw fail('The bot needs Read Message History in this channel to reply to a message.');
       const result = await Translate.translateText(text, target, translateWith(ctx.guildId));
-      const sent = await rest.request('POST', `/channels/${ctx.channelId}/messages`, { body: translatedMessage(ctx, result, target, replyTo) });
+      const sent = await rest.request('POST', `/channels/${ctx.channelId}/messages`, { body: translatedMessage(ctx, result, target, replyTo, ctx.options.text) });
       return `🌐 Sent in ${Translate.TARGETS[target]}: ${messageLink(ctx, sent.id)}`;
     },
   };
@@ -479,14 +479,17 @@ function createInteractions({ rest, guard, tickets = null, verify = null, always
   // DeepL when the owner saved a key for 24/7 (it comes with the server's settings), else Google.
   const translateWith = (guildId) => ({ deeplKey: always?.deeplKey?.(guildId) || '', fetchImpl });
 
-  // A translated message, posted under the member's name (and as a reply to a message, when given).
-  function translatedMessage(ctx, result, target, replyTo) {
+  // A translated message, posted under the member's name (and as a reply to a message, when given),
+  // with what they typed above the translation so everyone else in the channel can follow too.
+  function translatedMessage(ctx, result, target, replyTo, original = '') {
+    const typed = String(original || '').trim();
+    const same = !typed || typed.toLowerCase() === result.text.trim().toLowerCase();
     return {
       embeds: [
         {
           color: 0x5b8def,
           author: { name: `${ctx.shownAs.name} · in ${Translate.TARGETS[target] || Translate.languageName(target)}`, ...(ctx.shownAs.icon ? { icon_url: ctx.shownAs.icon } : {}) },
-          description: result.text.slice(0, 4000),
+          description: same ? result.text.slice(0, 4000) : `**Original:**\n${typed.slice(0, 1900)}\n\n**Translated:**\n${result.text.slice(0, 1900)}`,
           footer: { text: `Translated from ${Translate.languageName(result.source)}${result.via === 'deepl' ? ' · DeepL' : ''}` },
         },
       ],
@@ -542,7 +545,7 @@ function createInteractions({ rest, guard, tickets = null, verify = null, always
     const lang = detected.source.split('-')[0];
     if (!lang) throw fail("Couldn't tell what language that message is in. Use /translate and pick the language instead.");
     const result = await Translate.translateText(text, lang, translateWith(ctx.guildId));
-    const sent = await rest.request('POST', `/channels/${ctx.channelId}/messages`, { body: translatedMessage(ctx, result, lang, targetId) });
+    const sent = await rest.request('POST', `/channels/${ctx.channelId}/messages`, { body: translatedMessage(ctx, result, lang, targetId, modalText(interaction)) });
     return `🌐 Replied in ${Translate.languageName(lang)}: ${messageLink(ctx, sent.id)}`;
   }
 

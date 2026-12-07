@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+- **Translations show what was typed.** Messages posted with `/translate` and **Reply in their language** now show the original text above the translation (**Original** and **Translated**), so everyone else in the channel can follow along. Press Sync fork on GitHub to update your portal.
+
 ## 2.0.4 (2026-12-07)
 
 - **Auto-translate.** A new Community page (off until you turn it on). When someone writes in another language, the bot replies under their message with the translation into English, or a language you pick from 25, and says which language it was in ("translated from Spanish"). Nobody is pinged. It works in every channel the bot can see, private ticket channels included, and you can leave channels out. Short messages, bots, links and emoji are skipped, and each server gets at most 30 translations a minute. It uses Google's free translator; for better translations add a free DeepL API key on the page (Google takes over if DeepL's monthly characters run out). **Try it** shows a translation on the page. Needs the Message Content Intent. Runs while the app is open or in the tray, or on your mod portal with Run 24/7 (press Sync fork on GitHub first).
