@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+## 2.0.6 (2026-12-12)
+
 - **Clearer, shorter "rate limited" problems.** When Discord blocks a whole internet address for a while (on Render's free plan this is usually caused by other apps sharing the portal's address), the portal used to retry every request several times a second, which made the block last longer, and every feature showed "Rate limited repeatedly by Discord". Now it stops asking Discord, for every bot on the portal, until the block lifts. It says what's going on, writes a line about it in Render's logs, and carries on by itself afterwards. Press Sync fork on GitHub to update your portal.
 
 ## 2.0.5 (2026-12-07)
