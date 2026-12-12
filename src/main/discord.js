@@ -41,6 +41,29 @@ class DiscordError extends Error {
   }
 }
 
+// Discord (through Cloudflare) blocks a whole internet address for a while when too many requests
+// from it are refused. On shared hosts like Render's free plan, other apps on the same address can
+// cause it. Retrying only makes it last longer, so every client in this process (all bots share
+// the address) stops asking until it lifts.
+const BLOCKED_MESSAGE =
+  "Discord is blocking requests from this internet address for a while, because too many requests from it were refused. On Render's free plan this is usually caused by other apps sharing the portal's address. It clears by itself, usually within an hour, and things start again on their own.";
+const BLOCK_DEFAULT_MS = 15 * 60e3;
+let blockedUntil = 0;
+
+// A 429 that isn't one of Discord's own rate limits (those always say their scope and come as
+// JSON) means the address is blocked.
+function isAddressBlock(res, data) {
+  if (/being blocked/i.test(data?.message || '')) return true;
+  return !res.headers.get('x-ratelimit-scope') && (data === null || typeof data.retry_after !== 'number');
+}
+
+function blockedError() {
+  const err = new DiscordError(429, { message: BLOCKED_MESSAGE });
+  err.blocked = true;
+  err.until = blockedUntil;
+  return err;
+}
+
 class DiscordRest {
   constructor(token) {
     this.token = token;
@@ -72,6 +95,7 @@ class DiscordRest {
     }
 
     for (let attempt = 0; attempt < 6; attempt++) {
+      if (Date.now() < blockedUntil) throw blockedError();
       const wait = Math.max(this.globalUntil, this.buckets.get(key) || 0) - Date.now();
       if (wait > 0) await sleep(wait);
 
@@ -104,7 +128,20 @@ class DiscordRest {
       if (remaining === '0' && resetAfter) this.buckets.set(key, Date.now() + resetAfter * 1000);
 
       if (res.status === 429) {
-        const data = await res.json().catch(() => ({}));
+        const text = await res.text().catch(() => '');
+        let data = null;
+        try {
+          data = text ? JSON.parse(text) : null;
+        } catch {
+          data = null; // Cloudflare's own page, not Discord's JSON
+        }
+        if (isAddressBlock(res, data)) {
+          const after = parseFloat(res.headers.get('retry-after'));
+          const ms = after > 0 ? Math.min(Math.max(after * 1000, 60e3), 3600e3) : BLOCK_DEFAULT_MS;
+          blockedUntil = Math.max(blockedUntil, Date.now() + ms);
+          console.warn(`Discord is blocking this address (HTTP 429 without rate-limit headers). Pausing Discord requests for ${Math.round(ms / 60e3)} min.`);
+          throw blockedError();
+        }
         const ms = (data.retry_after ?? 1) * 1000 + 50;
         if (data.global) this.globalUntil = Date.now() + ms;
         else this.buckets.set(key, Date.now() + ms);
@@ -130,4 +167,9 @@ class DiscordRest {
   }
 }
 
-module.exports = { DiscordRest, DiscordError, sleep };
+// For tests: forget a block, as if it had lifted.
+const resetBlock = () => {
+  blockedUntil = 0;
+};
+
+module.exports = { DiscordRest, DiscordError, sleep, resetBlock, BLOCKED_MESSAGE };
