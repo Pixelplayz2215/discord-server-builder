@@ -1,6 +1,12 @@
 // Keeps a bot "online" in Discord with an optional custom status, and (when server logs are on)
 // receives the server events those logs need. Without logs no intents are requested.
 const WebSocket = require('ws');
+const { noteBlock, blockedFor } = require('./discord');
+
+// Reconnecting waits longer after each failed try (5 s, 10 s, 20 s… up to 5 minutes), so a
+// connection that keeps failing doesn't knock on Discord's door every few seconds.
+const RETRY_FIRST_MS = 5000;
+const RETRY_MAX_MS = 5 * 60e3;
 
 // Intents Discord only allows when they're switched on in the Developer Portal.
 const PRIVILEGED = (1 << 1) | (1 << 8) | (1 << 15);
@@ -29,7 +35,21 @@ class PresenceConnection {
     this.seq = null;
     this.acked = true;
     this.ready = false;
+    this.failures = 0; // tries since the last READY
+    this.url = GATEWAY_URL; // tests point it elsewhere
     this.presence = { status: 'online', text: '' };
+  }
+
+  // Tries again later: once a block on this address lifts, or after a wait that grows each time.
+  retryLater() {
+    const blocked = blockedFor();
+    const ms = blocked > 0 ? blocked + Math.random() * 30e3 : Math.min(RETRY_FIRST_MS * 2 ** this.failures, RETRY_MAX_MS);
+    this.failures++;
+    const wait = ms >= 60e3 ? `${Math.round(ms / 60e3)} min` : `${Math.round(ms / 1000)} s`;
+    this.onState('connecting', blocked > 0 ? `Discord is blocking this internet address for a while. Trying again in ${wait}.` : `Reconnecting in ${wait}…`);
+    clearTimeout(this.retryTimer);
+    this.retryTimer = setTimeout(() => this.connect(), ms);
+    this.retryTimer.unref?.();
   }
 
   start(presence) {
@@ -77,9 +97,16 @@ class PresenceConnection {
 
   connect() {
     this.teardown();
+    if (blockedFor() > 0) return this.retryLater();
     this.onState('connecting');
-    const ws = new WebSocket(GATEWAY_URL);
+    const ws = new WebSocket(this.url);
     this.ws = ws;
+    // Refused before it opened. A 429 here is Discord (Cloudflare) blocking this address.
+    ws.on('unexpected-response', (req, res) => {
+      if (res.statusCode === 429) noteBlock(res.headers['retry-after']);
+      res.resume?.();
+      ws.terminate();
+    });
     ws.on('message', (raw) => {
       try {
         this.handle(JSON.parse(raw.toString()));
@@ -103,10 +130,7 @@ class PresenceConnection {
         this.onState('error', FATAL_CODES[code]);
         return;
       }
-      if (this.enabled) {
-        this.onState('connecting', 'Reconnecting…');
-        this.retryTimer = setTimeout(() => this.connect(), 5000);
-      }
+      if (this.enabled) this.retryLater();
     });
   }
 
@@ -142,6 +166,7 @@ class PresenceConnection {
       case 0:
         if (packet.t === 'READY') {
           this.ready = true;
+          this.failures = 0;
           this.onState('online');
         }
         if (this.onEvent) {

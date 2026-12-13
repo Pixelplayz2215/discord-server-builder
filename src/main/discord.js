@@ -136,10 +136,7 @@ class DiscordRest {
           data = null; // Cloudflare's own page, not Discord's JSON
         }
         if (isAddressBlock(res, data)) {
-          const after = parseFloat(res.headers.get('retry-after'));
-          const ms = after > 0 ? Math.min(Math.max(after * 1000, 60e3), 3600e3) : BLOCK_DEFAULT_MS;
-          blockedUntil = Math.max(blockedUntil, Date.now() + ms);
-          console.warn(`Discord is blocking this address (HTTP 429 without rate-limit headers). Pausing Discord requests for ${Math.round(ms / 60e3)} min.`);
+          noteBlock(res.headers.get('retry-after'));
           throw blockedError();
         }
         const ms = (data.retry_after ?? 1) * 1000 + 50;
@@ -167,9 +164,22 @@ class DiscordRest {
   }
 }
 
+// Discord blocked this address: everything that talks to Discord (requests and the gateway) waits.
+// retryAfter is the Retry-After header in seconds, if there was one.
+function noteBlock(retryAfter) {
+  const after = parseFloat(retryAfter);
+  const ms = after > 0 ? Math.min(Math.max(after * 1000, 60e3), 3600e3) : BLOCK_DEFAULT_MS;
+  blockedUntil = Math.max(blockedUntil, Date.now() + ms);
+  console.warn(`Discord is blocking this address (HTTP 429 without rate-limit headers). Pausing Discord requests for ${Math.round(ms / 60e3)} min.`);
+  return ms;
+}
+
+// How long until a block lifts (0 when there's none).
+const blockedFor = () => Math.max(0, blockedUntil - Date.now());
+
 // For tests: forget a block, as if it had lifted.
 const resetBlock = () => {
   blockedUntil = 0;
 };
 
-module.exports = { DiscordRest, DiscordError, sleep, resetBlock, BLOCKED_MESSAGE };
+module.exports = { DiscordRest, DiscordError, sleep, noteBlock, blockedFor, resetBlock, BLOCKED_MESSAGE };
