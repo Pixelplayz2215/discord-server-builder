@@ -54,7 +54,7 @@ const WelcomePage = {
         img.src = src;
       });
     await Promise.all(['500 26px Poppins', '600 32px Poppins', '800 58px Poppins', '400 50px Silkscreen', '400 32px Twemoji'].map((f) => document.fonts.load(f, f.includes('Twemoji') ? '\u{1F600}' : undefined).catch(() => null)));
-    const [avatar, background] = await Promise.all([load(userAvatar(bot, 256)), card.background.type === 'image' ? WelcomePage.image(card.background.image).then(load) : null]);
+    const [avatar, background] = await Promise.all([load(userAvatar(bot, 512)), card.background.type === 'image' ? WelcomePage.image(card.background.image).then(load) : null]);
     if (isCurrent()) WelcomeCard.draw(canvas.getContext('2d'), card, vars, { avatar, background });
   },
 
@@ -69,7 +69,7 @@ const WelcomePage = {
     const mention = bot?.id ? { ...vars, mention: `<@${bot.id}>` } : vars;
     if (k.message.trim()) el.append(h('div', { class: 'rr-text' }, discordText(WelcomeCard.fill(k.message, mention), { users: bot?.id ? [{ id: bot.id, name: displayName(bot) }] : [] })));
     if (k.showCard) {
-      const canvas = h('canvas', { class: 'welcome-canvas', width: WelcomeCard.WIDTH, height: WelcomeCard.HEIGHT });
+      const canvas = h('canvas', { class: 'welcome-canvas', width: WelcomeCard.WIDTH * WelcomeCard.SCALE, height: WelcomeCard.HEIGHT * WelcomeCard.SCALE });
       el.append(canvas);
       WelcomePage.drawPreview(canvas, k.card, vars, bot);
     }
@@ -265,32 +265,45 @@ const WelcomePage = {
       const drawDesigner = () => {
         let parts;
         if (cardTab === 'style') {
+          // Each quick style shows as a small card drawn with your words and layout.
+          const bot = App.bot(draft.botId);
+          const vars = WelcomePage.sampleVars(bot, draft.guildName, memberCount);
           const presets = h(
             'div',
             { class: 'wel-presets' },
-            Object.entries(WelcomeCard.PRESETS).map(([id, p]) =>
-              h(
+            Object.entries(WelcomeCard.PRESETS).map(([id, p]) => {
+              const styled = WelcomeCard.applyPreset(card, id);
+              const thumb = h('canvas', { class: 'wel-preset-thumb', width: WelcomeCard.WIDTH / 2, height: WelcomeCard.HEIGHT / 2 });
+              WelcomePage.drawPreview(thumb, JSON.parse(JSON.stringify(styled)), vars, bot);
+              const on = ['decor', 'ringStyle', 'font', 'ring', 'accent'].every((key) => card[key] === styled[key]) && JSON.stringify(card.background) === JSON.stringify(styled.background);
+              return h(
                 'button',
-                { type: 'button', class: 'wel-preset', title: `Use the ${p.name} colours and font`, onclick: () => { k.card = WelcomeCard.applyPreset(k.card, id); drawSettings(); drawPreview(); } },
-                h('span', { class: 'wel-preset-swatch', style: { background: p.background.type === 'gradient' ? `linear-gradient(135deg, ${p.background.from}, ${p.background.to})` : p.background.color, color: p.title, fontFamily: p.font === 'Silkscreen' ? 'Silkscreen, monospace' : 'Poppins, sans-serif' } }, 'Aa'),
+                { type: 'button', class: `wel-preset ${on ? 'on' : ''}`, title: `Use the ${p.name} style (your words stay)`, onclick: () => { k.card = WelcomeCard.applyPreset(k.card, id); drawSettings(); drawPreview(); } },
+                thumb,
                 h('span', { class: 'ellipsis' }, p.name),
-              ),
-            ),
+              );
+            }),
           );
+          const DECOR_NAMES = { none: 'None', glow: 'Soft glow', glass: 'Glass panel', shapes: 'Shapes', sparkles: 'Sparkles', confetti: 'Confetti', waves: 'Waves', grid: 'Retro grid' };
+          const RING_NAMES = { solid: 'Solid ring', gradient: 'Gradient ring', glow: 'Glowing ring', none: 'No ring' };
           parts = [
             field('Quick styles', presets),
+            field('Layout', CA.segment([['center', 'Avatar on top'], ['left', 'Avatar on the left'], ['right', 'Avatar on the right']], card.layout, (v) => { card.layout = v; drawPreview(); })),
             h(
               'div',
               { class: 'ca-grid2' },
-              field('Layout', CA.segment([['center', 'Avatar on top'], ['left', 'Avatar on the left']], card.layout, (v) => { card.layout = v; drawPreview(); })),
+              field('Decoration', selectEl(WelcomeCard.DECORS.map((d) => [d, DECOR_NAMES[d]]), card.decor, (v) => { card.decor = v; drawPreview(); })),
               field('Font', selectEl(WelcomeCard.FONTS.map((f) => [f, f === 'Silkscreen' ? 'Silkscreen (pixel)' : f]), card.font, (v) => { card.font = v; drawPreview(); })),
+              field('Avatar frame', selectEl(WelcomeCard.RINGS.map((r) => [r, RING_NAMES[r]]), card.ringStyle, (v) => { card.ringStyle = v; drawPreview(); })),
+              h('div', { class: 'row wrap wel-ring' }, field('Ring', color(card.ring, (v) => (card.ring = v))), field('Accent', color(card.accent, (v) => (card.accent = v)))),
             ),
-            h('div', { class: 'row wrap wel-ring' }, field('Avatar ring', color(card.ring, (v) => (card.ring = v))), switchEl(card.shadow, (v) => { card.shadow = v; drawPreview(); }, 'Shadow behind the text')),
+            h('div', { class: 'hint' }, 'The accent colours the decoration, the line under the big text, and the second colour of a gradient ring.'),
+            h('div', { class: 'row wrap wel-opts' }, switchEl(card.divider, (v) => { card.divider = v; drawPreview(); }, 'Line under the big text'), switchEl(card.shadow, (v) => { card.shadow = v; drawPreview(); }, 'Shadows and darker edges')),
           ];
         } else if (cardTab === 'background') {
           let controls;
           if (bg.type === 'gradient') {
-            controls = h('div', { class: 'row wrap wel-colors' }, field('From', color(bg.from, (v) => (bg.from = v))), field('To', color(bg.to, (v) => (bg.to = v))), h('div', { class: 'grow' }, field('Direction', selectEl([['diagonal', 'Diagonal'], ['horizontal', 'Left to right'], ['vertical', 'Top to bottom']], bg.direction, (v) => { bg.direction = v; drawPreview(); }))));
+            controls = h('div', { class: 'row wrap wel-colors' }, field('From', color(bg.from, (v) => (bg.from = v))), field('To', color(bg.to, (v) => (bg.to = v))), h('div', { class: 'grow' }, field('Direction', selectEl([['diagonal', 'Diagonal'], ['horizontal', 'Left to right'], ['vertical', 'Top to bottom'], ['radial', 'From the centre']], bg.direction, (v) => { bg.direction = v; drawPreview(); }))));
           } else if (bg.type === 'color') {
             controls = field('Colour', color(bg.color, (v) => (bg.color = v)));
           } else {
@@ -349,7 +362,7 @@ const WelcomePage = {
     }
 
     // Preview: the message as it shows in Discord, with the card, using the bot as the member.
-    const canvas = h('canvas', { class: 'welcome-canvas', width: WelcomeCard.WIDTH, height: WelcomeCard.HEIGHT });
+    const canvas = h('canvas', { class: 'welcome-canvas', width: WelcomeCard.WIDTH * WelcomeCard.SCALE, height: WelcomeCard.HEIGHT * WelcomeCard.SCALE });
     const previewText = h('div', { class: 'rr-text' });
     const previewHost = h('div', { class: 'rr-preview' });
     let previewTimer;

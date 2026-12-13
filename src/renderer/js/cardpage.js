@@ -14,8 +14,8 @@ async function renderCard(card, vars, avatarUrl, backgroundUrl) {
   await Promise.all(['500 26px Poppins', '600 32px Poppins', '800 58px Poppins', '400 50px Silkscreen', '400 32px Twemoji'].map((f) => document.fonts.load(f, f.includes('Twemoji') ? '\u{1F600}' : undefined).catch(() => null)));
   const [avatar, background] = await Promise.all([loadCardImage(avatarUrl), loadCardImage(backgroundUrl)]);
   const canvas = document.createElement('canvas');
-  canvas.width = WelcomeCard.WIDTH;
-  canvas.height = WelcomeCard.HEIGHT;
-  WelcomeCard.draw(canvas.getContext('2d'), card, vars, { avatar, background });
+  canvas.width = WelcomeCard.WIDTH * WelcomeCard.SCALE;
+  canvas.height = WelcomeCard.HEIGHT * WelcomeCard.SCALE;
+  WelcomeCard.draw(canvas.getContext('2d'), card, vars, { avatar, background }, { scale: WelcomeCard.SCALE });
   return canvas.toDataURL('image/png');
 }

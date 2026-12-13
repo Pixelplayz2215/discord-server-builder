@@ -191,10 +191,11 @@
 .wel-onbar .switch { font-weight: 600; }
 .wel-onbar.on { border-color: color-mix(in srgb, var(--feature) 45%, transparent); background: color-mix(in srgb, var(--feature) 10%, var(--surface)); }
 .wel-opts { gap: 12px 22px; }
-.wel-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); gap: 8px; }
-.wel-preset { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 6px 6px 7px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--bg-2); color: var(--text); font-size: calc(12rem / 14); font-weight: 600; text-align: left; cursor: pointer; transition: border-color 0.15s ease, transform 0.15s var(--ease); }
+.wel-presets { display: grid; grid-template-columns: repeat(auto-fill, minmax(108px, 1fr)); gap: 8px; }
+.wel-preset { display: flex; flex-direction: column; gap: 6px; min-width: 0; padding: 5px 5px 7px; border-radius: var(--radius-sm); border: 1px solid var(--border-strong); background: var(--bg-2); color: var(--text); font-size: calc(12rem / 14); font-weight: 600; text-align: left; cursor: pointer; transition: border-color 0.15s ease, transform 0.15s var(--ease), box-shadow 0.15s ease; }
 .wel-preset:hover { border-color: var(--feature); transform: translateY(-1px); }
-.wel-preset-swatch { display: grid; place-items: center; height: 44px; border-radius: var(--radius-xs); font-size: 17px; font-weight: 700; box-shadow: inset 0 0 0 1px rgba(0, 0, 0, 0.12); }
+.wel-preset.on { border-color: var(--feature); box-shadow: 0 0 0 1px var(--feature); }
+.wel-preset-thumb { display: block; width: 100%; height: auto; aspect-ratio: 1024 / 450; border-radius: var(--radius-xs); }
 .wel-ring { gap: 12px 22px; align-items: flex-end; }
 .wel-colors { gap: 12px; align-items: flex-end; }
 .wel-range { width: 220px; max-width: 100%; accent-color: var(--feature); }

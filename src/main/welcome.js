@@ -9,7 +9,7 @@ const WELCOME_INTENTS = { GUILDS: 1 << 0, GUILD_MEMBERS: 1 << 1 };
 const MAX_WAITING = 20; // per server; past this (a raid) further joins aren't announced
 const CARD_NAME = { welcome: 'welcome.png', goodbye: 'goodbye.png' };
 
-const avatarUrl = (user) => (user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=256` : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`);
+const avatarUrl = (user) => (user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=512` : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`);
 
 // The {placeholders} for one member.
 function varsFor(user, guild) {

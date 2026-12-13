@@ -48,9 +48,9 @@ function createCards({ fetchImpl = fetch, fileData = async () => null } = {}) {
         ? fileData(card.background.image).then((data) => (data ? canvas.loadImage(data) : null)).catch(() => null)
         : null,
     ]);
-    const c = canvas.createCanvas(WelcomeCard.WIDTH, WelcomeCard.HEIGHT);
+    const c = canvas.createCanvas(WelcomeCard.WIDTH * WelcomeCard.SCALE, WelcomeCard.HEIGHT * WelcomeCard.SCALE);
     spare ??= canvas.createCanvas(96, 48);
-    WelcomeCard.draw(c.getContext('2d'), card, vars, { avatar, background }, { spare });
+    WelcomeCard.draw(c.getContext('2d'), card, vars, { avatar, background }, { spare, scale: WelcomeCard.SCALE });
     return c.encode('png');
   }
 
