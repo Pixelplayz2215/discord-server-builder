@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+## 2.0.7 (2026-12-13)
+
 - **Welcome and goodbye cards, revamped.** Cards are now drawn at twice the size with sharper avatars, so they stay crisp when opened in Discord. There are 17 quick styles (new: Glass, Aurora, Party, Ocean, Neon, Synthwave, Royal, Forest, Lava, Noir, Sakura and Frost), shown as real previews of your card. New options on the Style tab: decorations (soft glow, glass panel, shapes, sparkles, confetti, waves, retro grid), an avatar frame (solid, gradient, glowing or none), an accent colour, a line under the big text, the avatar on the right, and a gradient that spreads from the centre. Cards you already made keep their look until you pick a new style. Press Sync fork on GitHub so the portal draws the new styles for 24/7.
 
 - **Welcome and goodbye cards (and everything else that listens to your servers) come back after a block.** The bot's live connection to Discord used to try again every 5 seconds forever when it dropped. While Discord was blocking the portal's address, that meant it never got back on, so no joins, leaves or reactions reached it, and the constant knocking kept the block going. Now it waits longer after each failed try (up to 5 minutes), waits out a block entirely, and the bot's status says what's happening. Press Sync fork on GitHub to update your portal.
