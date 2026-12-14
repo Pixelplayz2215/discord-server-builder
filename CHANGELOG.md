@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+## 2.0.8 (2026-12-14)
+
 - **The bot no longer gets stuck on "Connecting…".** When Discord accepted the bot's live connection but didn't answer, nothing ever gave up, so the bot could stay on Connecting forever and welcome cards, goodbyes, logs and reaction roles stopped. Each settings save also restarted a connection that was still starting, which could keep it from ever getting in. Now an attempt is given up after 15 seconds (opening) or a minute (getting in) and tried again, saving settings leaves a connection that's starting alone, and Render's logs say "Gateway: connected." or why it closed.
 
 ## 2.0.7 (2026-12-13)
