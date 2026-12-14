@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+- **The bot no longer gets stuck on "Connecting…".** When Discord accepted the bot's live connection but didn't answer, nothing ever gave up, so the bot could stay on Connecting forever and welcome cards, goodbyes, logs and reaction roles stopped. Each settings save also restarted a connection that was still starting, which could keep it from ever getting in. Now an attempt is given up after 15 seconds (opening) or a minute (getting in) and tried again, saving settings leaves a connection that's starting alone, and Render's logs say "Gateway: connected." or why it closed.
+
 ## 2.0.7 (2026-12-13)
 
 - **Welcome and goodbye cards, revamped.** Cards are now drawn at twice the size with sharper avatars, so they stay crisp when opened in Discord. There are 17 quick styles (new: Glass, Aurora, Party, Ocean, Neon, Synthwave, Royal, Forest, Lava, Noir, Sakura and Frost), shown as real previews of your card. New options on the Style tab: decorations (soft glow, glass panel, shapes, sparkles, confetti, waves, retro grid), an avatar frame (solid, gradient, glowing or none), an accent colour, a line under the big text, the avatar on the right, and a gradient that spreads from the centre. Cards you already made keep their look until you pick a new style. Press Sync fork on GitHub so the portal draws the new styles for 24/7.

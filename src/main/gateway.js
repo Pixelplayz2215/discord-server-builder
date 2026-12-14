@@ -7,6 +7,9 @@ const { noteBlock, blockedFor } = require('./discord');
 // connection that keeps failing doesn't knock on Discord's door every few seconds.
 const RETRY_FIRST_MS = 5000;
 const RETRY_MAX_MS = 5 * 60e3;
+// A connection that hasn't opened, or hasn't been let in (READY), by then is given up and tried again.
+const OPEN_TIMEOUT_MS = 15e3;
+const READY_TIMEOUT_MS = 60e3;
 
 // Intents Discord only allows when they're switched on in the Developer Portal.
 const PRIVILEGED = (1 << 1) | (1 << 8) | (1 << 15);
@@ -41,12 +44,14 @@ class PresenceConnection {
   }
 
   // Tries again later: once a block on this address lifts, or after a wait that grows each time.
-  retryLater() {
+  retryLater(why = '') {
     const blocked = blockedFor();
     const ms = blocked > 0 ? blocked + Math.random() * 30e3 : Math.min(RETRY_FIRST_MS * 2 ** this.failures, RETRY_MAX_MS);
     this.failures++;
     const wait = ms >= 60e3 ? `${Math.round(ms / 60e3)} min` : `${Math.round(ms / 1000)} s`;
-    this.onState('connecting', blocked > 0 ? `Discord is blocking this internet address for a while. Trying again in ${wait}.` : `Reconnecting in ${wait}…`);
+    const detail = blocked > 0 ? `Discord is blocking this internet address for a while. Trying again in ${wait}.` : `${why ? `${why} ` : ''}Reconnecting in ${wait}…`;
+    console.warn(`Gateway: ${detail}`);
+    this.onState('connecting', detail);
     clearTimeout(this.retryTimer);
     this.retryTimer = setTimeout(() => this.connect(), ms);
     this.retryTimer.unref?.();
@@ -54,7 +59,12 @@ class PresenceConnection {
 
   start(presence) {
     this.presence = { ...this.presence, ...presence };
-    if (this.enabled && this.ready) return this.sendPresence();
+    // Already connected, connecting or waiting to try again: leave it be (restarting a connection
+    // that's still starting up could keep it from ever getting in).
+    if (this.enabled && (this.ready || this.ws || this.retryTimer)) {
+      if (this.ready) this.sendPresence();
+      return;
+    }
     this.enabled = true;
     this.connect();
   }
@@ -99,11 +109,18 @@ class PresenceConnection {
     this.teardown();
     if (blockedFor() > 0) return this.retryLater();
     this.onState('connecting');
-    const ws = new WebSocket(this.url);
+    const ws = new WebSocket(this.url, { handshakeTimeout: OPEN_TIMEOUT_MS });
     this.ws = ws;
+    let why = "Discord's connection closed.";
+    this.readyTimer = setTimeout(() => {
+      why = "Discord didn't let the bot in within a minute.";
+      ws.terminate();
+    }, READY_TIMEOUT_MS);
+    this.readyTimer.unref?.();
     // Refused before it opened. A 429 here is Discord (Cloudflare) blocking this address.
     ws.on('unexpected-response', (req, res) => {
       if (res.statusCode === 429) noteBlock(res.headers['retry-after']);
+      why = `Discord refused the connection (HTTP ${res.statusCode}).`;
       res.resume?.();
       ws.terminate();
     });
@@ -115,8 +132,9 @@ class PresenceConnection {
       }
     });
     ws.on('error', () => {});
-    ws.on('close', (code) => {
+    ws.on('close', (code, reason) => {
       if (this.ws !== ws) return;
+      if (code !== 1006 || why === "Discord's connection closed.") why = `${why.replace(/\.$/, '')} (code ${code}${reason?.length ? `: ${reason}` : ''}).`;
       this.teardown();
       // A privileged intent was switched off in the Developer Portal: keep going without them.
       if (code === 4014 && this.intents & PRIVILEGED) {
@@ -130,7 +148,7 @@ class PresenceConnection {
         this.onState('error', FATAL_CODES[code]);
         return;
       }
-      if (this.enabled) this.retryLater();
+      if (this.enabled) this.retryLater(why);
     });
   }
 
@@ -167,6 +185,8 @@ class PresenceConnection {
         if (packet.t === 'READY') {
           this.ready = true;
           this.failures = 0;
+          clearTimeout(this.readyTimer);
+          console.log('Gateway: connected.');
           this.onState('online');
         }
         if (this.onEvent) {
@@ -194,8 +214,10 @@ class PresenceConnection {
   teardown() {
     clearInterval(this.heartbeat);
     clearTimeout(this.retryTimer);
+    clearTimeout(this.readyTimer);
     this.heartbeat = null;
     this.retryTimer = null;
+    this.readyTimer = null;
     this.ready = false;
     this.seq = null;
     const ws = this.ws;
