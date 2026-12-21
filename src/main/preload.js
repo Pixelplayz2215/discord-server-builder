@@ -20,7 +20,7 @@ const INVOKE = new Set([
   'announce:list', 'announce:save', 'announce:send', 'announce:update', 'announce:delete', 'announce:pickImage', 'announce:image',
   'giveaways:list', 'giveaways:save', 'giveaways:post', 'giveaways:end', 'giveaways:reroll', 'giveaways:delete', 'giveaways:entries',
   'always:status', 'always:enable', 'always:disable',
-  'presence:set', 'rest', 'members:all', 'channel:purge', 'channel:lock',
+  'presence:set', 'rest', 'members:all', 'members:clean', 'channel:purge', 'channel:lock',
   'builder:run', 'builder:clone',
   'templates:list', 'templates:save', 'templates:delete', 'templates:export', 'templates:import',
   'settings:set', 'settings:pickLogo',

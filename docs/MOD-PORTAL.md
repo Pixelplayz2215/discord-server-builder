@@ -110,8 +110,8 @@ Mods who don't use the app can moderate right in Discord. Your portal answers th
 | `/warn member reason` | Any mod permission | DMs the member the reason and records a warning |
 | `/timeout member duration [reason]` | Timeout Members | Times them out, from 60 seconds to 1 week |
 | `/untimeout member [reason]` | Timeout Members | Ends a timeout |
-| `/kick member [reason]` | Kick Members | DMs them, then kicks |
-| `/ban member [reason] [delete_messages]` | Ban Members | DMs them, then bans. Works with a pasted user ID too |
+| `/kick member [reason] [delete_messages]` | Kick Members | DMs them, then kicks. `delete_messages` also needs Manage Messages |
+| `/ban member [reason] [delete_messages]` | Ban Members | DMs them, then bans. Works with a pasted user ID too. Deleting more than the past 7 days also needs Manage Messages |
 | `/unban user [reason]` | Ban Members | Lifts a ban and DMs them, if Discord lets the bot reach them (they need to share a server with it) |
 | `/cases member` | Any mod permission | Shows their warnings and moderation history |
 | `/purge count [reason]` | Manage Messages | Deletes up to 500 recent messages in the channel |
@@ -131,6 +131,7 @@ Mods who don't use the app can moderate right in Discord. Your portal answers th
 - **Polls.** `/poll` is for everyone, not just mods: anyone with Send Messages and Create Polls in the channel can use it. The bot needs View Channel, Send Messages, Embed Links, Add Reactions and Read Message History there. The bars under each answer fill in while the app is open or in the tray (on the bot owner's PC), and the poll shows up on the app's **Polls** page, where it can be ended.
 
 - **Cases.** Warnings, timeouts, kicks, bans and unbans are recorded as numbered cases in a private `#mod-cases` channel. The bot creates it the first time. Only roles with Kick, Ban or Timeout permission can read it, and only the bot posts there. Don't rename it. `/cases` reads it back.
+- **Deleting their messages.** `/kick` and `/ban` can delete the member's messages from the past hour up to all time, in every channel. Discord deletes up to 7 days with a ban by itself; the bot finds and deletes the rest with Discord's server search. That needs Read Message History, Manage Messages and the Message Content Intent. Messages over 14 days old can only be deleted one at a time, so a long history can take a while. The reply updates when it's done (within 15 minutes; after that, the outcome is in Render's logs). A redeploy or restart of the portal stops it.
 - **Public bans.** With **Public bans** on in the app (**Safety → Moderation**), `/ban` and bans mods make in the app are also posted in the channel the owner picked, for everyone, with the member and the reason but not the mod. The app keeps that channel in `#mod-cases`' topic, so the portal reads it from Discord and needs nothing else. The `/ban` reply says where it was posted.
 - **Same rules as the app.** Each command checks the mod's own Discord permissions and rank, and shows in the audit log as `<reason> — by <mod> (<id>) via /<command>`. Replies are only visible to the mod who ran the command.
 - **Who sees them.** Discord only shows each command to members with the permission it needs (Manage Messages for `/announce` and `/giveaway`, Manage Roles for `/reactionroles`), and `/poll` to everyone. To change that, go to **Server Settings → Integrations → your bot**.

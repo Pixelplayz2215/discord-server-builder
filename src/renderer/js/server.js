@@ -37,14 +37,6 @@ const TIMEOUT_OPTIONS = [
   ['604800', '1 week'],
   ['2419200', '28 days (max)'],
 ];
-const BAN_DELETE_OPTIONS = [
-  ['0', "Don't delete messages"],
-  ['3600', 'Delete last hour'],
-  ['21600', 'Delete last 6 hours'],
-  ['86400', 'Delete last 24 hours'],
-  ['259200', 'Delete last 3 days'],
-  ['604800', 'Delete last 7 days'],
-];
 const SLOWMODE_OPTIONS = [['0', 'Off'], ['5', '5s'], ['10', '10s'], ['30', '30s'], ['60', '1m'], ['300', '5m'], ['900', '15m'], ['3600', '1h'], ['21600', '6h']];
 const VERIFICATION = ['None', 'Low', 'Medium', 'High', 'Highest'];
 const isVoice = (type) => type === 2 || type === 13;
@@ -657,6 +649,26 @@ const Mod = {
   progress: null, // a bulk ban under way: { botId, guildId, update(done) }
   reasonInput: () => h('input', { class: 'input', placeholder: 'Reason (shows in the audit log)', maxlength: 400 }),
 
+  // How far back to delete their messages with a 'kick' or 'ban'. Going past the 7 days a ban deletes
+  // by itself, or any with a kick, takes Manage Messages.
+  deleteSelect(ctx, kind, value = 0) {
+    const all = ServerPage.can(ServerPage.perms(ctx), PERM.MANAGE_MESSAGES);
+    const options = DeleteWindows.CHOICES.filter(([, v]) => all || !DeleteWindows.botSpan(v, kind));
+    return options.length > 1 ? selectEl(options.map(([label, v]) => [String(v), label]), String(value)) : null;
+  },
+  deleteField: (select) => (select ? field('Delete their messages', select, 'Longer ranges are deleted one by one, so they can take a while. Keep the app open until it says it’s done.') : null),
+
+  // After a kick or ban: the messages Discord doesn't delete itself. Runs in the background.
+  clean(ctx, userIds, select, kind, reason) {
+    const window = Number(select?.value || 0);
+    if (!userIds.length || !DeleteWindows.botSpan(window, kind)) return;
+    const who = userIds.length === 1 ? DeleteWindows.describe(window) : `messages from ${userIds.length} members`;
+    toast(`Deleting ${who}…`, 'info');
+    api('members:clean', ctx.botId, ctx.guildId, userIds, window, kind, reason)
+      .then((r) => toast(r.text, r.error ? 'error' : r.running ? 'info' : 'ok'))
+      .catch((err) => toast(`Their messages couldn't be deleted: ${err.message}`, 'error'));
+  },
+
   updateMember(ctx, userId, patch) {
     for (const list of [ctx.srv.members, Object.values(ctx.srv.lookups || {})]) {
       const m = list?.find((x) => x.user.id === userId);
@@ -707,9 +719,10 @@ const Mod = {
 
   async kick(ctx, userId, label) {
     const reason = Mod.reasonInput();
+    const purge = Mod.deleteSelect(ctx, 'kick');
     return openModal({
       title: `Kick ${label}?`,
-      body: [h('p', null, 'They can rejoin with a new invite.'), field('Reason', reason)],
+      body: [h('p', null, 'They can rejoin with a new invite.'), Mod.deleteField(purge), field('Reason', reason)],
       actions: [
         { label: 'Cancel', kind: 'ghost' },
         {
@@ -721,6 +734,7 @@ const Mod = {
             Mod.dropMember(ctx, userId);
             delete ctx.srv.kicks; // read again, with this one
             toast(`Kicked ${label}`);
+            Mod.clean(ctx, [userId], purge, 'kick', reason.value);
             ctx.rerender();
           },
         },
@@ -731,13 +745,13 @@ const Mod = {
   async ban(ctx, userId, label) {
     const reason = Mod.reasonInput();
     reason.placeholder = 'Reason (they see it in a DM, and it shows in the audit log)';
-    const purge = selectEl(BAN_DELETE_OPTIONS, '0');
+    const purge = Mod.deleteSelect(ctx, 'ban');
     const shownIn = ctx.srv.channels?.find((c) => c.id === ModLog.publicBansIn(ctx.srv.channels));
     return openModal({
       title: `Ban ${label}?`,
       body: [
         h('p', null, 'They are removed and cannot rejoin until unbanned. The bot DMs them the reason first.'),
-        field('Message history', purge),
+        Mod.deleteField(purge),
         field('Reason', reason),
         shownIn ? h('div', { class: 'callout' }, icon('megaphone'), h('div', null, `Public bans are on: everyone in #${shownIn.name} sees this ban and the reason.`)) : null,
       ],
@@ -748,10 +762,11 @@ const Mod = {
           kind: 'danger',
           icon: 'ban',
           onClick: async () => {
-            await rest(ctx.botId, 'PUT', `/guilds/${ctx.guildId}/bans/${userId}`, { body: { delete_message_seconds: Number(purge.value) }, reason: reason.value });
+            await rest(ctx.botId, 'PUT', `/guilds/${ctx.guildId}/bans/${userId}`, { body: { delete_message_seconds: DeleteWindows.banSeconds(Number(purge.value)) }, reason: reason.value });
             Mod.dropMember(ctx, userId);
             delete ctx.srv.bans;
             toast(`Banned ${label}`);
+            Mod.clean(ctx, [userId], purge, 'ban', reason.value);
             ctx.rerender();
           },
         },
@@ -870,13 +885,13 @@ const Mod = {
     const ids = [...picks];
     const reason = Mod.reasonInput();
     reason.value = defaultReason;
-    const extra = kind === 'ban' ? selectEl(BAN_DELETE_OPTIONS, '3600') : kind === 'timeout' ? selectEl(TIMEOUT_OPTIONS, '86400') : null;
+    const extra = kind === 'timeout' ? selectEl(TIMEOUT_OPTIONS, '86400') : Mod.deleteSelect(ctx, kind, kind === 'ban' ? 3600 : 0);
     const verb = { ban: 'Ban', kick: 'Kick', timeout: 'Time out' }[kind];
     const ok = await openModal({
       title: `${verb} ${ids.length} member${ids.length === 1 ? '' : 's'}?`,
       body: [
         h('p', null, kind === 'ban' ? 'They are removed and cannot rejoin until unbanned.' : kind === 'kick' ? 'They can rejoin with a new invite.' : 'They cannot chat, react or join voice until the timeout ends.'),
-        extra ? field(kind === 'ban' ? 'Message history' : 'Duration', extra) : null,
+        kind === 'timeout' ? field('Duration', extra) : Mod.deleteField(extra),
         field('Reason', reason),
       ],
       actions: [{ label: 'Cancel', kind: 'ghost', value: false }, { label: verb, kind: 'danger', value: true }],
@@ -889,7 +904,7 @@ const Mod = {
     try {
       if (kind === 'ban') {
         Mod.progress = { botId: ctx.botId, guildId: ctx.guildId, update: (n) => progress.update(n, ids.length) };
-        const result = await api('raid:ban', ctx.botId, ctx.guildId, ids, Number(extra.value), reason.value);
+        const result = await api('raid:ban', ctx.botId, ctx.guildId, ids, DeleteWindows.banSeconds(Number(extra.value)), reason.value);
         done = result.banned;
         failed = result.failed.length;
       } else {
@@ -915,6 +930,7 @@ const Mod = {
       else Mod.dropMember(ctx, id);
       picks.delete(id);
     }
+    if (kind !== 'timeout') Mod.clean(ctx, done, extra, kind, reason.value);
     if (kind === 'ban') delete srv.bans;
     if (kind === 'kick') delete srv.kicks;
     const past = { ban: 'Banned', kick: 'Kicked', timeout: 'Timed out' }[kind];

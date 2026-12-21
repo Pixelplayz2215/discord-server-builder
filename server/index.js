@@ -4,6 +4,8 @@
 // No dependencies beyond Node 20+. Start with: node server/index.js
 const http = require('http');
 const { DiscordRest, DiscordError } = require('../src/main/discord');
+const { deleteMessagesFrom } = require('../src/main/cleanup');
+const DeleteWindows = require('../src/shared/deletewindows');
 const { fetchAllMembers, purgeMessages, setChannelLock, lockWithNotice } = require('../src/main/builder');
 const { loadConfig } = require('./config');
 const { createAuth } = require('./auth');
@@ -19,6 +21,7 @@ const { createSysbot } = require('./sysbot');
 
 const MAX_BODY = 64 * 1024;
 const MAX_INTERACTION_BODY = 1024 * 1024;
+const CLEAN_WAIT_MS = 20e3;
 
 const httpError = (status, message) => Object.assign(new Error(message), { status });
 
@@ -227,6 +230,27 @@ function createPortal({ config, rest, auth, guard, interactions, always = null, 
       const actor = await guard.actorIn(await channelGuild(channelId), user);
       guard.requirePermission(actor, guard.P.MANAGE_MESSAGES);
       return purgeMessages(rest, String(channelId), Math.min(Math.max(1, Number(count) || 0), 1000), auditReason(reason, user));
+    },
+
+    // Deletes the messages of someone just kicked or banned, as far back as the mod picked. Answers when
+    // it's done, or after 20 seconds that it's still going (it carries on either way).
+    'POST /api/clean': async (req) => {
+      const user = sessionUser(req);
+      const { guildId, userId, window, kind, reason } = await readJson(req);
+      const actor = await guard.actorIn(snowflake(guildId, 'server'), user);
+      guard.requirePermission(actor, kind === 'ban' ? guard.P.BAN_MEMBERS : guard.P.KICK_MEMBERS);
+      guard.requirePermission(actor, guard.P.MANAGE_MESSAGES);
+      const targetId = snowflake(userId, 'user');
+      await guard.requireTarget(actor, targetId);
+      if (!DeleteWindows.isChoice(window) || !['kick', 'ban'].includes(kind)) throw httpError(400, 'Pick how many messages to delete from the list.');
+      const span = DeleteWindows.botSpan(window, kind);
+      if (!span) return { deleted: 0, skipped: 0, partial: false, error: null };
+      const work = deleteMessagesFrom({ rest, guildId: actor.guild.id, userId: targetId, ...span, reason: auditReason(typeof reason === 'string' ? reason.slice(0, 400) : '', user) });
+      let timer;
+      const waited = new Promise((resolve) => {
+        timer = setTimeout(resolve, CLEAN_WAIT_MS, { running: true });
+      });
+      return Promise.race([work, waited]).finally(() => clearTimeout(timer));
     },
 
     'POST /api/lock': async (req) => {

@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+- **Delete their messages when you kick or ban.** `/kick`, `/ban` and the app's Kick and Ban windows (bulk ones too) now let you pick how far back to delete the member's messages: from the past hour up to the past month, year or all time. Kicks couldn't delete any before, and bans stopped at 7 days. Discord only allows messages over 14 days old to be deleted one at a time, so long histories take a while. Mods need Manage Messages for this, except for up to 7 days with a ban. To get the new option on `/kick` and `/ban`, open Bots & setup and press Turn on again under slash commands.
+
 ## 2.0.8 (2026-12-14)
 
 - **The bot no longer gets stuck on "Connecting…".** When Discord accepted the bot's live connection but didn't answer, nothing ever gave up, so the bot could stay on Connecting forever and welcome cards, goodbyes, logs and reaction roles stopped. Each settings save also restarted a connection that was still starting, which could keep it from ever getting in. Now an attempt is given up after 15 seconds (opening) or a minute (getting in) and tried again, saving settings leaves a connection that's starting alone, and Render's logs say "Gateway: connected." or why it closed.

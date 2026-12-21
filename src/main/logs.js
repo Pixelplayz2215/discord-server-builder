@@ -8,6 +8,8 @@ const { isLocked, lockFromAudit, parseAuditReason } = require('../shared/modlog'
 const INTENTS = { GUILDS: 1 << 0, GUILD_MEMBERS: 1 << 1, GUILD_MODERATION: 1 << 2, GUILD_MESSAGES: 1 << 9, MESSAGE_CONTENT: 1 << 15 };
 const EVENT_GROUPS = ['members', 'moderation', 'messages', 'server'];
 const MAX_MESSAGES = 20000;
+const GROUP_MS = 20000;
+const GROUP_MAX_MS = 10 * 60000;
 const RECENT_PER_CHANNEL = 50; // read from each channel when the bot connects
 const TEXT_CHANNELS = new Set([0, 5]); // text and announcement channels
 const MAX_MEMBERS = 50000;
@@ -94,12 +96,13 @@ function normalizeConfig(input) {
 // configFor(guildId): that server's log settings when logging is on (with a channel), else null.
 // It may include content: false when Message Content Intent is off.
 // posted(guildId, n): n log entries went out.
-function createServerLogger({ rest, configFor, onError = () => {}, posted = () => {}, flushMs = FLUSH_MS, auditDelayMs = AUDIT_DELAY_MS }) {
+function createServerLogger({ rest, configFor, onError = () => {}, posted = () => {}, flushMs = FLUSH_MS, groupMs = GROUP_MS, auditDelayMs = AUDIT_DELAY_MS }) {
   const messages = new Map(); // message id -> { guildId, channelId, author, content, attachments }
   const members = new Map(); // guild:user -> { nick, roles, until, joinedAt, user }
   const channels = new Map(); // channel id -> { name, locked, overwrites }
   const roles = new Map(); // role id -> name
   const rolePermissions = new Map(); // role id -> permissions, to tell what changed
+  const unknown = new Map(); // channel id -> { count, since, timer }: deleted messages it didn't know
   const queues = new Map(); // guild id -> { embeds, timer, sending }
 
   const remember = (map, key, value, max) => {
@@ -117,6 +120,25 @@ function createServerLogger({ rest, configFor, onError = () => {}, posted = () =
     if (!q) queues.set(guildId, (q = { embeds: [], timer: null, sending: false }));
     q.embeds.push({ ...embed, timestamp: new Date().toISOString() });
     if (!q.timer && !q.sending) q.timer = setTimeout(() => flush(guildId), flushMs);
+  }
+
+  // Messages from before the bot remembers. Clearing someone's old messages deletes them one at a time,
+  // so after the first, the rest in that channel are counted and logged as one once it goes quiet.
+  function unknownDeleted(guildId, channelId) {
+    const old = unknown.get(channelId);
+    if (!old) {
+      post(guildId, { title: 'Message deleted', color: COLORS.delete, description: `In <#${channelId}>. It's older than the messages the bot remembers, so its author and text aren't known.` });
+      unknown.set(channelId, { count: 0, since: Date.now(), timer: null });
+    } else old.count++;
+    const group = unknown.get(channelId);
+    const done = () => {
+      unknown.delete(channelId);
+      if (group.count) post(guildId, { title: `${group.count} older message${group.count === 1 ? '' : 's'} deleted`, color: COLORS.delete, description: `In <#${channelId}>. They're older than the messages the bot remembers, so their author and text aren't known.` });
+    };
+    clearTimeout(group.timer);
+    if (Date.now() - group.since > GROUP_MAX_MS) return done();
+    group.timer = setTimeout(done, groupMs);
+    if (!group.count) group.timer.unref?.(); // nothing to log yet
   }
 
   // Up to 10 embeds per message, so a raid's worth of joins doesn't become hundreds of messages.
@@ -294,7 +316,7 @@ function createServerLogger({ rest, configFor, onError = () => {}, posted = () =
         const before = messages.get(d.id);
         messages.delete(d.id);
         if (!before) {
-          post(guildId, { title: 'Message deleted', color: COLORS.delete, description: `In <#${d.channel_id}>. It's older than the messages the bot remembers, so its author and text aren't known.` });
+          unknownDeleted(guildId, d.channel_id);
           break;
         }
         // A bot's post is often just a card: its title stands in for the text. (People's posts only

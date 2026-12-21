@@ -10,6 +10,7 @@ const PERMS = {
   MODERATE_MEMBERS: 1n << 40n,
 };
 const { TARGETS: TRANSLATE_TARGETS } = require('./translate');
+const DeleteWindows = require('../shared/deletewindows');
 
 const MESSAGE_COMMAND = 3; // a command in a message's right-click menu (Apps)
 const REPLY_TRANSLATED = 'Reply in their language';
@@ -19,12 +20,13 @@ const CHANNEL = { TEXT: 0, VOICE: 2, ANNOUNCEMENT: 5, STAGE: 13, FORUM: 15 };
 
 const choices = (pairs) => pairs.map(([name, value]) => ({ name, value }));
 const DURATIONS = choices([['60 seconds', 60], ['5 minutes', 300], ['10 minutes', 600], ['1 hour', 3600], ['6 hours', 21600], ['1 day', 86400], ['1 week', 604800]]);
-const DELETE_WINDOWS = choices([["Don't delete any", 0], ['Last hour', 3600], ['Last 24 hours', 86400], ['Last 7 days', 604800]]);
+const DELETE_WINDOWS = choices(DeleteWindows.CHOICES);
 const SLOWMODES = choices([['Off', 0], ['5 seconds', 5], ['10 seconds', 10], ['30 seconds', 30], ['1 minute', 60], ['5 minutes', 300], ['15 minutes', 900], ['1 hour', 3600], ['6 hours', 21600]]);
 const labelFor = (list, value) => list.find((c) => c.value === Number(value))?.name || String(value);
 
 const user = (name, description) => ({ type: OPTION.USER, name, description, required: true });
 const reason = (description = 'Why (shown in the audit log and #mod-cases)', required = false) => ({ type: OPTION.STRING, name: 'reason', description, required, max_length: 400 });
+const deleteMessages = { type: OPTION.INTEGER, name: 'delete_messages', description: 'Also delete their messages, going back this far (default: none)', choices: DELETE_WINDOWS };
 const channel = (types) => ({ type: OPTION.CHANNEL, name: 'channel', description: 'Which channel (default: this one)', channel_types: types });
 const LOCKABLE = [CHANNEL.TEXT, CHANNEL.VOICE, CHANNEL.ANNOUNCEMENT, CHANNEL.STAGE, CHANNEL.FORUM];
 // /poll's emoji boxes suggest the server's own emojis and standard ones as you type.
@@ -66,11 +68,11 @@ const COMMANDS = [
     reason(),
   ]),
   command('untimeout', "End a member's timeout", PERMS.MODERATE_MEMBERS, [user('member', 'Whose timeout to end'), reason()]),
-  command('kick', 'Kick a member from the server', PERMS.KICK_MEMBERS, [user('member', 'Who to kick'), reason()]),
+  command('kick', 'Kick a member from the server', PERMS.KICK_MEMBERS, [user('member', 'Who to kick'), reason(), deleteMessages]),
   command('ban', 'Ban a member, or anyone by user ID', PERMS.BAN_MEMBERS, [
     user('member', 'Who to ban (you can paste a user ID)'),
     reason(),
-    { type: OPTION.INTEGER, name: 'delete_messages', description: 'Also delete their recent messages', choices: DELETE_WINDOWS },
+    deleteMessages,
   ]),
   command('unban', 'Lift a ban', PERMS.BAN_MEMBERS, [user('user', 'Who to unban (paste their user ID)'), reason()]),
   command('cases', "Show a member's warnings and moderation history", PERMS.MODERATE_MEMBERS, [user('member', 'Whose history to show')]),
@@ -135,9 +137,13 @@ async function registerCommands(rest, appId) {
   for (const def of COMMANDS) await rest.request('POST', `/applications/${appId}/commands`, { body: def });
 }
 
+// How many of the bot's registered commands differ from these (an option or choice was added since).
+const shapeOf = (c) => JSON.stringify((c.options || []).map((o) => [o.name, (o.choices || []).map((ch) => [ch.name, ch.value])]));
+const countOutdated = (registered) => COMMANDS.filter((def) => registered.some((c) => c.name === def.name && shapeOf(c) !== shapeOf(def))).length;
+
 async function removeCommands(rest, appId) {
   const existing = await rest.request('GET', `/applications/${appId}/commands`);
   for (const c of existing) if (NAMES.has(c.name)) await rest.request('DELETE', `/applications/${appId}/commands/${c.id}`);
 }
 
-module.exports = { COMMANDS, NAMES, REPLY_TRANSLATED, MESSAGE_COMMAND, DURATIONS, DELETE_WINDOWS, SLOWMODES, MAX_ROLE_PAIRS, labelFor, registerCommands, removeCommands };
+module.exports = { COMMANDS, NAMES, REPLY_TRANSLATED, MESSAGE_COMMAND, DURATIONS, DELETE_WINDOWS, SLOWMODES, MAX_ROLE_PAIRS, labelFor, registerCommands, removeCommands, countOutdated };

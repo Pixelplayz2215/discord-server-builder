@@ -9,7 +9,9 @@
 // src/main/tickets.js and Verify buttons to src/main/autoroles.js.
 const crypto = require('crypto');
 const { purgeMessages, lockWithNotice } = require('../src/main/builder');
-const { DURATIONS, DELETE_WINDOWS, SLOWMODES, MAX_ROLE_PAIRS, labelFor, REPLY_TRANSLATED, MESSAGE_COMMAND } = require('../src/main/commands');
+const { deleteMessagesFrom, cleanupText } = require('../src/main/cleanup');
+const DeleteWindows = require('../src/shared/deletewindows');
+const { DURATIONS, SLOWMODES, MAX_ROLE_PAIRS, labelFor, REPLY_TRANSLATED, MESSAGE_COMMAND } = require('../src/main/commands');
 const Translate = require('../src/main/translate');
 const { auditReason, P } = require('./guard');
 const Levels = require('../src/main/levels');
@@ -25,6 +27,7 @@ const EPHEMERAL = 1 << 6;
 const THREAD_TYPES = new Set([10, 11, 12]);
 const MAX_CLOCK_SKEW_S = 300;
 const SHOWN_CASES = 15;
+const REPLY_LIFE_MS = 14.5 * 60e3;
 const DMS_CLOSED = "Their DMs are closed, so they weren't told.";
 const EMOJI_CACHE_MS = 60000;
 // Channel permissions /poll, /announce, /giveaway and /reactionroles read from the interaction itself
@@ -142,6 +145,26 @@ function createInteractions({ rest, guard, tickets = null, verify = null, always
     }
   }
 
+  // How far back /kick and /ban should delete messages. Discord lets anyone who can ban delete 7 days
+  // with it; more than that, or anything with a kick, takes Manage Messages, as it would by hand.
+  function deleteWindow(ctx, actor, kind) {
+    const window = Number(ctx.options.delete_messages || 0);
+    if (!DeleteWindows.isChoice(window)) throw fail('Pick how many messages to delete from the list.');
+    if (DeleteWindows.botSpan(window, kind)) guard.requirePermission(actor, P.MANAGE_MESSAGES);
+    return window;
+  }
+
+  // The reply to a kick or ban. When the bot has messages to delete itself, that comes after this
+  // reply (it can take minutes) and the reply is updated once it's done.
+  function withCleanup(ctx, target, window, kind, content) {
+    const span = DeleteWindows.botSpan(window, kind);
+    if (!span) return content;
+    return {
+      content: `${content}\n🧹 Deleting ${DeleteWindows.describe(window)}. This can take a while; it carries on even if this message stops updating.`,
+      later: async () => `${content}\n🧹 ${kind === 'ban' ? 'Discord deleted the past 7 days with the ban. Older messages: ' : ''}${cleanupText(await deleteMessagesFrom({ rest, guildId: ctx.guildId, userId: target.id, ...span, reason: audit(ctx) }))}`,
+    };
+  }
+
   function channelFor(ctx) {
     const id = String(ctx.options.channel || ctx.channelId);
     const type = ctx.options.channel ? ctx.resolved.channels?.[id]?.type : ctx.channelType;
@@ -237,20 +260,20 @@ function createInteractions({ rest, guard, tickets = null, verify = null, always
     // They're told first: once they're out of the server the bot can't DM them.
     async kick(ctx) {
       const { actor, target } = await memberTarget(ctx, P.KICK_MEMBERS);
+      const window = deleteWindow(ctx, actor, 'kick');
       const told = target.bot ? null : await notify(target.id, `👢 You were kicked from **${escapeMarkdown(actor.guild.name)}**.${reasonLine(ctx)}`);
       await rest.request('DELETE', `/guilds/${ctx.guildId}/members/${target.id}`, { reason: audit(ctx) });
-      return lines(`👢 Kicked <@${target.id}>.`, await logCase(actor, ctx, { type: 'kick', member: target }), told === false ? DMS_CLOSED : null);
+      return withCleanup(ctx, target, window, 'kick', lines(`👢 Kicked <@${target.id}>.`, await logCase(actor, ctx, { type: 'kick', member: target }), told === false ? DMS_CLOSED : null));
     },
 
     async ban(ctx) {
       const actor = await actorFor(ctx, P.BAN_MEMBERS);
       const target = picked(ctx);
       await guard.requireTarget(actor, target.id);
-      const seconds = Number(ctx.options.delete_messages || 0);
-      if (!DELETE_WINDOWS.some((d) => d.value === seconds)) throw fail('Pick how many messages to delete from the list.');
+      const window = deleteWindow(ctx, actor, 'ban');
       const told = target.inServer && !target.bot ? await notify(target.id, banMessage(actor.guild.name, ctx.options.reason)) : null;
-      await rest.request('PUT', `/guilds/${ctx.guildId}/bans/${target.id}`, { body: { delete_message_seconds: seconds }, reason: audit(ctx) });
-      return lines(`🔨 Banned <@${target.id}>.`, await logCase(actor, ctx, { type: 'ban', member: target }), told === false ? DMS_CLOSED : null);
+      await rest.request('PUT', `/guilds/${ctx.guildId}/bans/${target.id}`, { body: { delete_message_seconds: DeleteWindows.banSeconds(window) }, reason: audit(ctx) });
+      return withCleanup(ctx, target, window, 'ban', lines(`🔨 Banned <@${target.id}>.`, await logCase(actor, ctx, { type: 'ban', member: target }), told === false ? DMS_CLOSED : null));
     },
 
     async unban(ctx) {
@@ -566,19 +589,26 @@ function createInteractions({ rest, guard, tickets = null, verify = null, always
 
   // Does the command's work after Discord has been told to wait, then fills in the reply.
   async function run(interaction, handler) {
+    const started = Date.now();
     let message;
+    let later = null; // more work once the reply is up, resolving to the reply's new text
     try {
       const out = await handler(contextFor(interaction));
-      message = typeof out === 'string' ? { content: out } : out;
+      ({ later = null, ...message } = typeof out === 'string' ? { content: out } : out);
     } catch (err) {
       if (!err.status || err.status >= 500) console.error(`/${interaction.data.name}:`, err);
       message = { content: `✗ ${err.message || 'Something went wrong.'}` };
     }
-    try {
-      await rest.request('PATCH', `/webhooks/${interaction.application_id}/${interaction.token}/messages/@original`, { body: { ...message, allowed_mentions: { parse: [] } } });
-    } catch (err) {
-      console.error(`Couldn't answer /${interaction.data.name}:`, err.message);
-    }
+    const answer = (body) =>
+      rest.request('PATCH', `/webhooks/${interaction.application_id}/${interaction.token}/messages/@original`, { body: { ...body, allowed_mentions: { parse: [] } } }).catch((err) => {
+        console.error(`Couldn't answer /${interaction.data.name}:`, err.message);
+      });
+    await answer(message);
+    if (!later) return;
+    const content = await later();
+    // Discord only lets a reply be changed for 15 minutes; after that the log has the outcome.
+    if (Date.now() - started < REPLY_LIFE_MS) await answer({ content });
+    else console.log(`/${interaction.data.name} finished: ${content.split('\n').pop()}`);
   }
 
   // Discord needs an answer within 3 seconds, so commands are acknowledged at once ("thinking…",

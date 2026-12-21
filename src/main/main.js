@@ -6,6 +6,8 @@ const { DiscordRest } = require('./discord');
 const { PresenceConnection } = require('./gateway');
 const store = require('./store');
 const Appearance = require('../shared/appearance');
+const { deleteMessagesFrom, cleanupText } = require('./cleanup');
+const DeleteWindows = require('../shared/deletewindows');
 const { buildServer, cloneServer, fetchAllMembers, purgeMessages, setChannelLock, lockWithNotice } = require('./builder');
 const updater = require('./updater');
 const portal = require('./portal');
@@ -1339,6 +1341,7 @@ async function slashStatus(rest) {
     endpoint: application.interactions_endpoint_url || null,
     registered: registered.filter((c) => commands.NAMES.has(c.name)).length,
     total: commands.COMMANDS.length,
+    outdated: commands.countOutdated(registered),
     others: registered.filter((c) => !commands.NAMES.has(c.name)).map((c) => c.name),
     poll: registered.some((c) => c.name === 'poll'),
   };
@@ -2867,6 +2870,28 @@ const handlers = {
       progress();
     }
     return result;
+  },
+
+  // Deletes the messages of members just kicked or banned (kind), as far back as `window` says, apart
+  // from what Discord deleted with the ban. Resolves when it's done, which can take a while.
+  'members:clean': async (botId, guildId, userIds, window, kind, reason) => {
+    snowflake(guildId, 'server');
+    if (!DeleteWindows.isChoice(window) || !['kick', 'ban'].includes(kind)) throw new Error('Pick how many messages to delete from the list.');
+    const ids = [...new Set((Array.isArray(userIds) ? userIds : []).map(String))].filter((id) => /^\d{15,21}$/.test(id)).slice(0, 1000);
+    const why = typeof reason === 'string' ? reason.slice(0, 400) : '';
+    const total = { deleted: 0, skipped: 0, partial: false, error: null, running: false };
+    const span = DeleteWindows.botSpan(window, kind);
+    if (!span) return { ...total, text: '' };
+    for (const userId of ids) {
+      const r = isMod(botId) ? await modCall(botId, '/api/clean', { guildId, userId, window, kind, reason: why }) : await deleteMessagesFrom({ rest: restFor(botId), guildId, userId, ...span, reason: why });
+      total.deleted += r.deleted || 0;
+      total.skipped += r.skipped || 0;
+      total.partial ||= !!r.partial;
+      total.running ||= !!r.running;
+      total.error = r.error || null;
+      if (r.error) break; // the next one would hit the same problem
+    }
+    return { ...total, text: total.running ? 'Your mod portal is still deleting their messages. It carries on by itself.' : cleanupText(total) };
   },
 
   'cases:list': (botId, guildId, userId) => {
