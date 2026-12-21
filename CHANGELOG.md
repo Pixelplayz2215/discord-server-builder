@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+## 2.0.9 (2026-12-20)
+
 - **Delete their messages when you kick or ban.** `/kick`, `/ban` and the app's Kick and Ban windows (bulk ones too) now let you pick how far back to delete the member's messages: from the past hour up to the past month, year or all time. Kicks couldn't delete any before, and bans stopped at 7 days. Discord only allows messages over 14 days old to be deleted one at a time, so long histories take a while. Mods need Manage Messages for this, except for up to 7 days with a ban. To get the new option on `/kick` and `/ban`, open Bots & setup and press Turn on again under slash commands.
 
 ## 2.0.8 (2026-12-14)
