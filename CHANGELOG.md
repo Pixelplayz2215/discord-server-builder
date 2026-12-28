@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+- **Welcomes and goodbyes wait out a block.** When Discord blocks the portal's internet address for a while, welcomes and goodbyes used to be lost. Now they're kept (up to 50 per server) and posted once the block lifts, with the member number from when they joined. The Welcome & goodbye page says how many are waiting. Someone who leaves before their welcome went out isn't welcomed. A redeploy or restart of the portal during a block still loses the ones waiting.
+
 ## 2.0.9 (2026-12-20)
 
 - **Delete their messages when you kick or ban.** `/kick`, `/ban` and the app's Kick and Ban windows (bulk ones too) now let you pick how far back to delete the member's messages: from the past hour up to the past month, year or all time. Kicks couldn't delete any before, and bans stopped at 7 days. Discord only allows messages over 14 days old to be deleted one at a time, so long histories take a while. Mods need Manage Messages for this, except for up to 7 days with a ban. To get the new option on `/kick` and `/ban`, open Bots & setup and press Turn on again under slash commands.

@@ -7,6 +7,10 @@ const WelcomeCard = require('../shared/welcomecard');
 // Gateway intents: servers (names and member counts) and members joining and leaving (privileged).
 const WELCOME_INTENTS = { GUILDS: 1 << 0, GUILD_MEMBERS: 1 << 1 };
 const MAX_WAITING = 20; // per server; past this (a raid) further joins aren't announced
+// While Discord blocks this address (see discord.js) nothing can be posted, so they're kept and posted
+// afterwards: up to this many per server, unless they've waited so long that a greeting makes no sense.
+const MAX_HELD = 50;
+const MAX_HELD_MS = 12 * 3600e3;
 const CARD_NAME = { welcome: 'welcome.png', goodbye: 'goodbye.png' };
 
 const avatarUrl = (user) => (user.avatar ? `https://cdn.discordapp.com/avatars/${user.id}/${user.avatar}.png?size=512` : `https://cdn.discordapp.com/embed/avatars/${Number((BigInt(user.id) >> 22n) % 6n)}.png`);
@@ -37,9 +41,9 @@ async function greetingMessage(kind, settings, vars, user, render) {
 // settingsFor(guildId): that server's { welcome, goodbye } (normalized), or null.
 // report(guildId, kind, problem): the latest problem (null when posting works).
 // posted(guildId, kind): a welcome or goodbye went out.
-function createWelcomer({ rest, settingsFor, render, report = () => {}, posted = () => {} }) {
+function createWelcomer({ rest, settingsFor, render, report = () => {}, posted = () => {}, sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)) }) {
   const guilds = new Map(); // guild id -> { name, count }
-  const queues = new Map(); // guild id -> { waiting, running, skipped }
+  const queues = new Map(); // guild id -> { waiting, running, skipped, held }
 
   const guildOf = (id) => {
     if (!guilds.has(id)) guilds.set(id, { name: '', count: null });
@@ -58,38 +62,58 @@ function createWelcomer({ rest, settingsFor, render, report = () => {}, posted =
     return g;
   }
 
-  async function post(guildId, kind, user) {
+  // Resolves to the error when Discord is blocking this address and it should be tried again later.
+  async function post(guildId, { kind, user, count }) {
     const settings = settingsFor(guildId)?.[kind];
-    if (!settings?.enabled || !settings.channelId) return;
-    const guild = await fillGuild(guildId);
+    if (!settings?.enabled || !settings.channelId) return null;
+    const { name, count: countNow } = await fillGuild(guildId);
+    const guild = { name, count: count ?? countNow }; // the count when they joined or left
     const { body, files, problem } = await greetingMessage(kind, settings, varsFor(user, guild), user, render);
     try {
       await rest.request('POST', `/channels/${settings.channelId}/messages`, { body, files });
       report(guildId, kind, problem);
       posted(guildId, kind);
     } catch (err) {
+      if (err.blocked) return err;
       report(guildId, kind, err.code === 50013 || err.code === 50001 ? `The bot can't post in #${settings.channelName || 'that channel'}. Give it View Channel, Send Messages and Attach Files there.` : err.message);
     }
+    return null;
   }
 
   // One message at a time per server, so a burst of joins can't overlap or flood the channel.
   function enqueue(guildId, kind, user) {
     let q = queues.get(guildId);
-    if (!q) queues.set(guildId, (q = { waiting: [], running: false, skipped: 0 }));
-    if (q.waiting.length >= MAX_WAITING) {
+    if (!q) queues.set(guildId, (q = { waiting: [], running: false, skipped: 0, held: false }));
+    if (q.waiting.length >= (q.held ? MAX_HELD : MAX_WAITING)) {
       q.skipped++;
-      report(guildId, kind, `Skipped ${q.skipped} ${kind === 'welcome' ? 'welcomes' : 'goodbyes'} during a burst of ${kind === 'welcome' ? 'joins' : 'leaves'} (a raid?).`);
+      if (!q.held) report(guildId, kind, `Skipped ${q.skipped} ${kind === 'welcome' ? 'welcomes' : 'goodbyes'} during a burst of ${kind === 'welcome' ? 'joins' : 'leaves'} (a raid?).`);
       return;
     }
-    q.waiting.push({ kind, user });
+    q.waiting.push({ kind, user, count: guildOf(guildId).count, at: Date.now() });
+    if (q.held) reportHeld(guildId, q);
     if (!q.running) run(guildId, q);
+  }
+
+  function reportHeld(guildId, q) {
+    for (const kind of ['welcome', 'goodbye']) {
+      const n = q.waiting.filter((w) => w.kind === kind).length;
+      if (n) report(guildId, kind, `Discord is blocking requests from this internet address for a while. ${n} ${kind}${n === 1 ? ' is' : 's are'} waiting and will be posted when it lifts.`);
+    }
   }
 
   async function run(guildId, q) {
     q.running = true;
     while (q.waiting.length) {
-      const { kind, user } = q.waiting.shift();
-      await post(guildId, kind, user).catch(() => {});
+      const next = q.waiting.shift();
+      const blocked = await post(guildId, next).catch(() => null);
+      q.held = !!blocked;
+      if (!blocked) continue;
+      // Back to the front of the line, unless it has waited too long. The rest keep their order.
+      if (Date.now() - next.at < MAX_HELD_MS) q.waiting.unshift(next);
+      else report(guildId, next.kind, blocked.message);
+      reportHeld(guildId, q);
+      // A few seconds apart, so several servers don't all start again at the same moment.
+      await sleep(Math.max(0, (blocked.until || 0) - Date.now()) + 5000 + Math.random() * 15000);
     }
     q.running = false;
     q.skipped = 0;
@@ -110,6 +134,9 @@ function createWelcomer({ rest, settingsFor, render, report = () => {}, posted =
     const kind = joined ? 'welcome' : 'goodbye';
     const settings = settingsFor(d.guild_id)?.[kind];
     if (!settings?.enabled || !d.user || (settings.skipBots && d.user.bot)) return;
+    // They left before their welcome could go out: it would only greet someone who's gone.
+    const q = queues.get(d.guild_id);
+    if (!joined && q?.held) q.waiting = q.waiting.filter((w) => w.kind !== 'welcome' || w.user.id !== d.user.id);
     enqueue(d.guild_id, kind, d.user);
   }
 
