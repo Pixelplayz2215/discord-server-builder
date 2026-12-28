@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+- **Auto roles wait out a block too.** When Discord blocks the portal's internet address for a while, people who joined during it used to miss their auto roles. Now their roles are given once the block lifts, one member at a time, and the Auto roles page says how many are waiting. If the portal restarts during a block, use the button on that page that gives the roles to existing members.
+
 ## 2.0.10 (2026-12-28)
 
 - **Welcomes and goodbyes wait out a block.** When Discord blocks the portal's internet address for a while, welcomes and goodbyes used to be lost. Now they're kept (up to 50 per server) and posted once the block lifts, with the member number from when they joined. The Welcome & goodbye page says how many are waiting. Someone who leaves before their welcome went out isn't welcomed. A redeploy or restart of the portal during a block still loses the ones waiting.

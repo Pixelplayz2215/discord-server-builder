@@ -116,6 +116,7 @@ function createWelcomer({ rest, settingsFor, render, report = () => {}, posted =
       await sleep(Math.max(0, (blocked.until || 0) - Date.now()) + 5000 + Math.random() * 15000);
     }
     q.running = false;
+    q.held = false;
     q.skipped = 0;
   }
 
@@ -132,11 +133,15 @@ function createWelcomer({ rest, settingsFor, render, report = () => {}, posted =
     const joined = type === 'GUILD_MEMBER_ADD';
     if (g.count != null) g.count = Math.max(0, g.count + (joined ? 1 : -1));
     const kind = joined ? 'welcome' : 'goodbye';
-    const settings = settingsFor(d.guild_id)?.[kind];
-    if (!settings?.enabled || !d.user || (settings.skipBots && d.user.bot)) return;
+    if (!d.user) return;
     // They left before their welcome could go out: it would only greet someone who's gone.
     const q = queues.get(d.guild_id);
-    if (!joined && q?.held) q.waiting = q.waiting.filter((w) => w.kind !== 'welcome' || w.user.id !== d.user.id);
+    if (!joined && q?.held) {
+      q.waiting = q.waiting.filter((w) => w.kind !== 'welcome' || w.user.id !== d.user.id);
+      if (!q.waiting.some((w) => w.kind === 'welcome')) report(d.guild_id, 'welcome', null);
+    }
+    const settings = settingsFor(d.guild_id)?.[kind];
+    if (!settings?.enabled || (settings.skipBots && d.user.bot)) return;
     enqueue(d.guild_id, kind, d.user);
   }
 

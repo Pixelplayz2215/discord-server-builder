@@ -8,6 +8,8 @@ const { fetchAllMembers } = require('./builder');
 
 const DELAYS = [0, 60, 300, 600, 1800, 3600]; // seconds
 const MAX_ROLES = 4; // four role IDs fit in a button's 100-character custom ID
+// While Discord blocks this address (see discord.js), new members' roles wait: up to this many.
+const MAX_HELD = 1000;
 const STYLES = { primary: 1, secondary: 2, success: 3, danger: 4 };
 const DEFAULT_VERIFY = {
   title: 'Welcome! Please verify',
@@ -81,12 +83,14 @@ const explain = (err) =>
   err.code === 50013 ? "The bot can't give that role. Give it Manage Roles and move its role above the roles it gives." : err.code === 10011 ? 'One of the roles was deleted. Pick the roles again.' : err.message;
 
 // Gives roles one by one. Resolves to null, 'left' when they're no longer in the server, or a problem.
-async function giveRoles(rest, guildId, userId, roles, reason) {
+// throwBlocked: throw when Discord is blocking this address, so it can be tried again later.
+async function giveRoles(rest, guildId, userId, roles, reason, { throwBlocked = false } = {}) {
   for (const role of roles) {
     try {
       await rest.request('PUT', `/guilds/${guildId}/members/${userId}/roles/${role}`, { reason });
     } catch (err) {
       if (err.code === 10007 || err.code === 10013) return 'left';
+      if (err.blocked && throwBlocked) throw err;
       return explain(err);
     }
   }
@@ -98,18 +102,62 @@ async function giveRoles(rest, guildId, userId, roles, reason) {
 // gave(guildId, user): a new member got their roles.
 function createAutoRoles({ rest, settingsFor, report = () => {}, gave = () => {}, setTimer = setTimeout, clearTimer = clearTimeout }) {
   const waiting = new Map(); // `${guild}:${user}` -> timer, or 'screening' while they haven't accepted the rules
+  const held = new Map(); // `${guild}:${user}` -> { guildId, user }: roles waiting for a block to lift, in order
+  let retrying = false; // a timer is set, or the held ones are being given now
+
+  async function giveNow(guildId, user) {
+    const s = settingsFor(guildId);
+    if (!s?.enabled) return;
+    const roles = user.bot ? s.botRoles : s.roles;
+    if (!roles.length) return;
+    const problem = await giveRoles(rest, guildId, user.id, roles, 'Auto role for new members', { throwBlocked: true });
+    if (problem !== 'left') report(guildId, problem);
+    if (!problem) gave(guildId, user);
+  }
+
+  function reportHeld(guildId) {
+    const n = [...held.values()].filter((h) => h.guildId === guildId).length;
+    report(guildId, n ? `Discord is blocking requests from this internet address for a while. ${n} new member${n === 1 ? ' is' : 's are'} waiting for their roles and will get them when it lifts.` : null);
+  }
+
+  function hold(key, guildId, user) {
+    if (held.size >= MAX_HELD && !held.has(key)) return;
+    held.set(key, { guildId, user });
+    reportHeld(guildId);
+  }
+
+  // Once the block should be over, a few seconds late so it doesn't start along with everything else.
+  function retryAt(until) {
+    retrying = true;
+    setTimer(giveHeld, Math.max(0, (until || 0) - Date.now()) + 5000 + Math.random() * 15000);
+  }
+
+  // One at a time, so a wave of joins doesn't run into rate limits. Members who join meanwhile go last.
+  async function giveHeld() {
+    for (const [key, { guildId, user }] of held) {
+      try {
+        await giveNow(guildId, user);
+      } catch (err) {
+        if (err.blocked) return retryAt(err.until);
+        report(guildId, err.message);
+      }
+      held.delete(key);
+    }
+    retrying = false;
+  }
 
   function give(guildId, user, delay) {
     const key = `${guildId}:${user.id}`;
     const run = async () => {
       waiting.delete(key);
-      const s = settingsFor(guildId);
-      if (!s?.enabled) return;
-      const roles = user.bot ? s.botRoles : s.roles;
-      if (!roles.length) return;
-      const problem = await giveRoles(rest, guildId, user.id, roles, 'Auto role for new members');
-      if (problem !== 'left') report(guildId, problem);
-      if (!problem) gave(guildId, user);
+      if (retrying) return hold(key, guildId, user);
+      try {
+        await giveNow(guildId, user);
+      } catch (err) {
+        if (!err.blocked) throw err;
+        hold(key, guildId, user);
+        if (!retrying) retryAt(err.until);
+      }
     };
     if (!delay) return run();
     waiting.set(key, setTimer(run, delay * 1000));
@@ -123,6 +171,7 @@ function createAutoRoles({ rest, settingsFor, report = () => {}, gave = () => {}
       const timer = waiting.get(key);
       if (timer && timer !== 'screening') clearTimer(timer);
       waiting.delete(key);
+      if (held.delete(key)) reportHeld(d.guild_id);
       return null;
     }
     const s = settingsFor(d.guild_id);
