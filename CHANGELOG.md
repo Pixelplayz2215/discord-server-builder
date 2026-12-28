@@ -6,6 +6,8 @@ To release: add your changes as `- ` lines under **Unreleased**, then run `npm r
 
 ## Unreleased
 
+## 2.0.11 (2026-12-28)
+
 - **Auto roles wait out a block too.** When Discord blocks the portal's internet address for a while, people who joined during it used to miss their auto roles. Now their roles are given once the block lifts, one member at a time, and the Auto roles page says how many are waiting. If the portal restarts during a block, use the button on that page that gives the roles to existing members.
 
 ## 2.0.10 (2026-12-28)
